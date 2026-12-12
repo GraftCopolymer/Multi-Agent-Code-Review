@@ -1,0 +1,30 @@
+# Operating system
+.DS_Store
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.coverage
+**/htmlcov/
+**/*.py[cod]
+
+# Node.js
+**/node_modules/
+**/dist/
+**/coverage/
+**/.vite/
+**/*.tsbuildinfo
+
+# Logs and local runtime data
+**/*.log
+backend/data/datasets/*
+!backend/data/datasets/.gitkeep
+backend/experiments/runs/
+backend/runtime/
