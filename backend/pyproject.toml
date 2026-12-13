@@ -21,7 +21,7 @@ dependencies = [
     "tenacity>=8.3",
     "torch>=2.4",
     "tree-sitter>=0.23",
-    "tree-sitter-language-pack>=0.6",
+    "tree-sitter-language-pack>=0.13,<1",
     "uvicorn[standard]>=0.30",
 ]
 
@@ -67,3 +67,7 @@ disallow_untyped_defs = true
 warn_return_any = true
 warn_unused_configs = true
 exclude = ["^\\.venv/", "^data/", "^uploads/"]
+
+[[tool.mypy.overrides]]
+module = ["tree_sitter.*", "tree_sitter_language_pack.*"]
+ignore_missing_imports = true
