@@ -5,7 +5,7 @@ from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
-from code_review.review.contracts import ChatMessage
+from code_review.review.contracts import ChatMessage, ToolCall, ToolSpec
 
 logger = structlog.get_logger()
 
@@ -19,6 +19,16 @@ class ModelRequest(BaseModel):
     max_tokens: int | None = None
     seed: int | None = None
     label: str | None = None
+    tools: tuple[ToolSpec, ...] = ()
+
+
+class ToolCallRecord(BaseModel):
+    """日志用的一条工具调用摘要。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    arguments: str
 
 
 class ModelResult(BaseModel):
@@ -27,6 +37,7 @@ class ModelResult(BaseModel):
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 class ModelClient(Protocol):
@@ -64,9 +75,7 @@ class OpenAIModelClient:
     async def _complete_once(self, request: ModelRequest) -> ModelResult:
         kwargs: dict[str, Any] = {
             "model": request.model,
-            "messages": [
-                {"role": message.role, "content": message.content} for message in request.messages
-            ],
+            "messages": [_serialize_message(message) for message in request.messages],
         }
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
@@ -74,6 +83,18 @@ class OpenAIModelClient:
             kwargs["max_tokens"] = request.max_tokens
         if request.seed is not None:
             kwargs["seed"] = request.seed
+        if request.tools:
+            kwargs["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    },
+                }
+                for tool in request.tools
+            ]
         response = await self._client.chat.completions.create(**kwargs)
         if not response.choices:
             raise ValueError("模型响应缺少 choices")
@@ -82,10 +103,15 @@ class OpenAIModelClient:
         extra = message.model_extra or {}
         reasoning = extra.get("reasoning_content") if isinstance(extra, dict) else None
         usage = response.usage
+        tool_calls = tuple(
+            ToolCall(id=call.id, name=call.function.name, arguments=call.function.arguments)
+            for call in message.tool_calls or []
+        )
         result = ModelResult(
             text=message.content or "",
             input_tokens=usage.prompt_tokens if usage is not None else None,
             output_tokens=usage.completion_tokens if usage is not None else None,
+            tool_calls=tool_calls,
         )
         logger.info(
             "model_response",
@@ -96,6 +122,22 @@ class OpenAIModelClient:
             content=result.text,
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
-            tool_calls=[],
+            tool_calls=[{"name": call.name, "arguments": call.arguments} for call in tool_calls],
         )
         return result
+
+
+def _serialize_message(message: ChatMessage) -> dict[str, Any]:
+    entry: dict[str, Any] = {"role": message.role, "content": message.content}
+    if message.tool_call_id is not None:
+        entry["tool_call_id"] = message.tool_call_id
+    if message.tool_calls:
+        entry["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            for call in message.tool_calls
+        ]
+    return entry

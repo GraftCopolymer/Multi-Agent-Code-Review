@@ -52,8 +52,11 @@ class ReviewEngine:
             final_findings=outcome.final_findings,
             coverage=coverage,
             conclusion=conclusion,
-            usage=batch.usage,
-            prompt_versions=batch.prompt_versions,
+            usage=batch.usage + outcome.usage,
+            prompt_versions={
+                **batch.prompt_versions,
+                **({"arbitration": outcome.prompt_version} if outcome.prompt_version else {}),
+            },
         )
 
 

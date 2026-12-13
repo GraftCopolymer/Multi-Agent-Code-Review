@@ -19,6 +19,7 @@ from code_review.review.contracts import (
     ReviewDraft,
     ReviewTarget,
     TaskState,
+    ToolCall,
 )
 from code_review.review.engine import ReviewEngine
 from code_review.review.model import ModelRequest, ModelResult
@@ -43,24 +44,6 @@ FILE_CONTENT = (
     "        data = handle.read()\n"
     "    return data\n"
 )
-ARBITRATION_PAYLOAD = json.dumps(
-    {
-        "groups": [
-            {
-                "source_ids": ["security-1", "logic_boundary-1"],
-                "verdict": "duplicate",
-                "rationale": "同一资源泄漏根因，合并为一条",
-                "final": {
-                    "severity": "high",
-                    "description": "合并后的描述",
-                    "suggestion": "用 with 语句管理资源",
-                    "confidence": 0.8,
-                },
-            }
-        ]
-    },
-    ensure_ascii=False,
-)
 
 
 def _migrate(db_path: Path) -> None:
@@ -78,37 +61,27 @@ def _library(tmp_path: Path) -> PromptLibrary:
     return PromptLibrary(tmp_path)
 
 
-def _agent_payload(agent: str, line: int) -> str:
-    severity = "high" if agent in ("security", "logic_boundary") else "low"
-    return json.dumps(
+ARBITRATION_DECISIONS = {
+    "decisions": [
         {
-            "findings": [
-                {
-                    "location": {
-                        "path": "src/app.py",
-                        "side": "new",
-                        "start_line": line,
-                        "end_line": line,
-                    },
-                    "kind": "demo",
-                    "description": f"{agent} finding",
-                    "severity": severity,
-                    "suggestion": f"{agent} suggestion",
-                    "confidence": 0.7,
-                    "trigger": "t",
-                    "impact": "i",
-                    "evidence": [],
-                }
-            ]
-        },
-        ensure_ascii=False,
-    )
+            "source_ids": ["security-1", "logic_boundary-1"],
+            "action": "merge",
+            "rationale": "同一资源泄漏根因，合并为一条",
+            "final": {
+                "severity": "high",
+                "description": "合并后的描述",
+                "suggestion": "用 with 语句管理资源",
+                "confidence": 0.8,
+            },
+        }
+    ]
+}
 
 
 class ScriptedModel:
-    def __init__(self, responses: dict[str, str]) -> None:
+    def __init__(self, responses: dict[str, list[ModelResult]]) -> None:
         self.requests: list[ModelRequest] = []
-        self._responses = responses
+        self._responses = {key: list(steps) for key, steps in responses.items()}
 
     def _key(self, request: ModelRequest) -> str | None:
         joined = "\n".join(message.content for message in request.messages)
@@ -121,7 +94,10 @@ class ScriptedModel:
 
     async def complete(self, request: ModelRequest) -> ModelResult:
         self.requests.append(request)
-        return ModelResult(text=self._responses.get(self._key(request) or "", ""))
+        steps = self._responses.get(self._key(request) or "", [])
+        if steps:
+            return steps.pop(0)
+        return ModelResult(text="")
 
 
 async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
@@ -146,13 +122,44 @@ async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
         pr = await client.fetch_pr(parse_pr_url("https://github.com/octocat/demo/pull/1347"))
         snapshot = await snapshot_from_pr(client, pr)
 
+    def _agent_result(agent: str, line: int) -> ModelResult:
+        severity = "high" if agent in ("security", "logic_boundary") else "low"
+        payload = {
+            "findings": [
+                {
+                    "location": {
+                        "path": "src/app.py",
+                        "side": "new",
+                        "start_line": line,
+                        "end_line": line,
+                    },
+                    "kind": "demo",
+                    "description": f"{agent} finding",
+                    "severity": severity,
+                    "suggestion": f"{agent} suggestion",
+                    "confidence": 0.7,
+                    "trigger": "t",
+                    "impact": "i",
+                    "evidence": [],
+                }
+            ]
+        }
+        return ModelResult(text=json.dumps(payload, ensure_ascii=False))
+
+    def _arbitration_result() -> ModelResult:
+        arguments = json.dumps(ARBITRATION_DECISIONS, ensure_ascii=False)
+        return ModelResult(
+            text="",
+            tool_calls=(ToolCall(id="call-arb-1", name="submit_arbitration", arguments=arguments),),
+        )
+
     model = ScriptedModel(
         {
-            "security": _agent_payload("security", 2),
-            "logic_boundary": _agent_payload("logic_boundary", 2),
-            "performance": _agent_payload("performance", 4),
-            "conformance": _agent_payload("conformance", 4),
-            "arbitration": ARBITRATION_PAYLOAD,
+            "security": [_agent_result("security", 2)],
+            "logic_boundary": [_agent_result("logic_boundary", 2)],
+            "performance": [_agent_result("performance", 4)],
+            "conformance": [_agent_result("conformance", 4)],
+            "arbitration": [_arbitration_result(), ModelResult(text="仲裁完成")],
         }
     )
     review_engine = ReviewEngine(model, prompts=_library(tmp_path))
@@ -177,7 +184,7 @@ async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
 
     assert result.state == "completed"
     assert result.version == "head456"
-    assert set(result.prompt_versions) == {role.value for role in AGENT_ORDER}
+    assert set(result.prompt_versions) == {role.value for role in AGENT_ORDER} | {"arbitration"}
     assert len(result.raw_findings) == 4
     assert len(result.arbitration) == 1
     assert result.arbitration[0].kind == "merged"
@@ -194,9 +201,9 @@ async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
 
     await engine.dispose()
     reloaded_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    reloaded = await ResultStore(
-        async_sessionmaker(reloaded_engine, expire_on_commit=False)
-    ).get(task.id)
+    reloaded = await ResultStore(async_sessionmaker(reloaded_engine, expire_on_commit=False)).get(
+        task.id
+    )
     await reloaded_engine.dispose()
 
     assert reloaded is not None

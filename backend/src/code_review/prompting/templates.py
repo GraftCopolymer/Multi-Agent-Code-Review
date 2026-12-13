@@ -1,11 +1,18 @@
 import hashlib
+import secrets
 from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 from code_review.parsing.context import ReviewContext
-from code_review.review.contracts import AgentRole, ChatMessage, RawFinding, ReviewConfig
+from code_review.review.contracts import (
+    SEVERITY_RANK,
+    AgentRole,
+    ChatMessage,
+    RawFinding,
+    ReviewConfig,
+)
 
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"
 
@@ -19,7 +26,7 @@ class AgentPrompt(BaseModel):
 
 
 class PromptLibrary:
-    """构造时一次性加载模板，运行期不再读盘；版本为组装文本的内容哈希。"""
+    """构造时一次性加载模板，运行期不再读盘；版本为生效模板层的内容哈希。"""
 
     def __init__(self, prompts_dir: Path = DEFAULT_PROMPTS_DIR) -> None:
         self._common = (prompts_dir / "review_common.md").read_text(encoding="utf-8")
@@ -29,69 +36,98 @@ class PromptLibrary:
             for role in AgentRole
         }
 
-    def render(
-        self, agent: AgentRole, context: ReviewContext, config: ReviewConfig
-    ) -> AgentPrompt:
+    def render(self, agent: AgentRole, context: ReviewContext, config: ReviewConfig) -> AgentPrompt:
         dimension = config.prompt_overrides.get(agent) or self._dimension[agent]
+        nonce = secrets.token_hex(4)
         messages = (
             ChatMessage(role="system", content=self._common),
-            ChatMessage(role="user", content=_render_user(dimension, context, config)),
+            ChatMessage(role="user", content=_render_user(dimension, context, config, nonce)),
         )
-        return _wrap(messages)
+        template_layer = self._common + "\n" + dimension + "\n" + (config.focus or "")
+        return _wrap(messages, template_layer)
 
     def render_arbitration(
         self, context: ReviewContext, findings: Sequence[RawFinding], config: ReviewConfig
     ) -> AgentPrompt:
-        user = _render_arbitration_user(self._arbitration, context, findings, config)
+        nonce = secrets.token_hex(4)
         messages = (
-            ChatMessage(role="system", content=self._common),
-            ChatMessage(role="user", content=user),
+            ChatMessage(role="system", content=self._arbitration),
+            ChatMessage(
+                role="user", content=_render_arbitration_user(context, findings, config, nonce)
+            ),
         )
-        return _wrap(messages)
+        template_layer = self._arbitration + "\n" + self._common + "\n" + (config.focus or "")
+        return _wrap(messages, template_layer)
 
 
-def _wrap(messages: tuple[ChatMessage, ...]) -> AgentPrompt:
+def _wrap(messages: tuple[ChatMessage, ...], template_layer: str) -> AgentPrompt:
     text = "\n\n".join(message.content for message in messages)
-    version = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    version = hashlib.sha256(template_layer.encode("utf-8")).hexdigest()[:16]
     return AgentPrompt(messages=messages, text=text, version=version)
 
 
-def _render_user(dimension: str, context: ReviewContext, config: ReviewConfig) -> str:
+def _render_user(dimension: str, context: ReviewContext, config: ReviewConfig, nonce: str) -> str:
     sections = [
         f"## 评审角色\n{dimension}",
         f"## 本次侧重点\n{config.focus or '无'}",
-        "## 待评审输入\n<<<REVIEW_INPUT\n" + context.raw_input + "\nREVIEW_INPUT",
-        "## 相关上下文\n" + (_render_blocks(context) or "无"),
+        f"## 待评审输入\n<<<REVIEW_INPUT:{nonce}\n"
+        + context.raw_input
+        + f"\nREVIEW_INPUT_END:{nonce}",
+        "## 相关上下文\n" + (_render_blocks(context, nonce) or "无"),
     ]
     return "\n\n".join(sections)
 
 
-def _render_blocks(context: ReviewContext) -> str:
+def _render_blocks(context: ReviewContext, nonce: str) -> str:
     parts = []
     for block in (*context.file_blocks, *context.related_blocks):
         parts.append(
-            f'<<<CONTEXT path="{block.path}" lines="{block.start_line}-{block.end_line}"'
-            f' origin="{block.origin}"\n'
-            + block.content
-            + "\nCONTEXT"
+            f'<<<CONTEXT:{nonce} path="{block.path}" lines="{block.start_line}-{block.end_line}"'
+            f' origin="{block.origin}"\n' + block.content + f"\nCONTEXT_END:{nonce}"
         )
     return "\n\n".join(parts)
 
 
 def _render_arbitration_user(
-    template: str, context: ReviewContext, findings: Sequence[RawFinding], config: ReviewConfig
+    context: ReviewContext,
+    findings: Sequence[RawFinding],
+    config: ReviewConfig,
+    nonce: str,
 ) -> str:
-    lines = [
-        f"- {finding.id} [{finding.agent.value}/{finding.severity.value}]"
-        f" {finding.location.path}:{finding.location.start_line}-{finding.location.end_line}"
-        f" {finding.kind}: {finding.description} | 建议: {finding.suggestion}"
-        f" | 置信度 {finding.confidence:.2f}"
-        for finding in findings
-    ]
+    # 按文件聚类，文件内按严重程度排序，文件间按最高严重程度排序
+    groups: dict[str, list[RawFinding]] = {}
+    for finding in findings:
+        groups.setdefault(finding.location.path, []).append(finding)
+    ordered = sorted(
+        groups.items(),
+        key=lambda item: (min(SEVERITY_RANK[f.severity] for f in item[1]), item[0]),
+    )
+    lines: list[str] = []
+    for path, group in ordered:
+        lines.append(f"- 文件 {path}")
+        for finding in sorted(group, key=lambda f: SEVERITY_RANK[f.severity]):
+            evidence = (
+                ", ".join(
+                    f"{ref.path}:{ref.start_line}-{ref.end_line}({ref.side})"
+                    for ref in finding.evidence
+                )
+                or "无"
+            )
+            position = (
+                f"位置({finding.location.side})"
+                f" {finding.location.start_line}-{finding.location.end_line}"
+            )
+            lines.append(
+                f"  - {finding.id} [{finding.agent.value}/{finding.severity.value}]"
+                f" {position} {finding.kind}: {finding.description}"
+                f" | 建议: {finding.suggestion} | 触发: {finding.trigger}"
+                f" | 影响: {finding.impact} | 置信度 {finding.confidence:.2f}"
+                f" | 证据: {evidence}"
+            )
     sections = [
-        f"## 仲裁角色\n{template}",
+        "## 仲裁角色\n（使用 submit_arbitration 工具提交裁决）",
         f"## 本次侧重点\n{config.focus or '无'}",
-        "## 待裁决意见\n" + ("\n".join(lines) or "无"),
-        "## 相关上下文\n" + (_render_blocks(context) or "无"),
+        "## 待裁决意见（按文件聚类，组内按严重程度排序）\n" + ("\n".join(lines) or "无"),
+        "## 相关上下文\n" + (_render_blocks(context, nonce) or "无"),
     ]
     return "\n\n".join(sections)

@@ -40,11 +40,12 @@ def test_template_uses_shared_rules_and_role_scope(tmp_path: Path) -> None:
 
     first = library.render(AgentRole.SECURITY, context, _config())
     again = library.render(AgentRole.SECURITY, context, _config())
-    assert first == again
+    assert first.version == again.version
+    assert first.messages[0].content == again.messages[0].content
 
     (tmp_path / "security.md").write_text("ROLE:security scope v2", encoding="utf-8")
     after = library.render(AgentRole.SECURITY, context, _config())
-    assert after == first
+    assert after.version == first.version
 
     assert "COMMON RULES v1" in first.messages[0].content
     assert "ROLE:security" in first.messages[-1].content
@@ -56,12 +57,13 @@ def test_repository_content_is_rendered_as_review_input(tmp_path: Path) -> None:
     prompt = library.render(AgentRole.SECURITY, _context(), _config())
     user = prompt.messages[-1].content
 
-    start = user.index("<<<REVIEW_INPUT")
-    end = user.index("REVIEW_INPUT", start + len("<<<REVIEW_INPUT"))
+    start = user.index("<<<REVIEW_INPUT:")
+    end = user.index("REVIEW_INPUT_END:", start)
     assert "-x = compute(1)" in user[start:end]
 
-    context_start = user.index('<<<CONTEXT path="src/app.py"')
-    context_end = user.index("CONTEXT", context_start + 12)
+    context_start = user.index("<<<CONTEXT:")
+    context_end = user.index("CONTEXT_END:", context_start)
+    assert 'path="src/app.py"' in user[context_start:context_end]
     assert "x = compute(2)" in user[context_start:context_end]
 
     assert prompt.messages[0].role == "system"
@@ -87,3 +89,17 @@ def test_template_snapshot_changes_when_override_changes(tmp_path: Path) -> None
     assert base.messages[0].content == focused.messages[0].content
     assert "重点关注错误处理" in focused.messages[-1].content
     assert "本次覆盖" in overridden.messages[-1].content
+
+
+def test_template_version_is_stable_across_inputs(tmp_path: Path) -> None:
+    _write_prompts(tmp_path)
+    library = PromptLibrary(tmp_path)
+    config = _config()
+    context_one = ReviewContext(raw_input="第一个 PR 的 diff", anchors=())
+    context_two = ReviewContext(raw_input="另一个 PR 的 diff", anchors=())
+
+    first = library.render(AgentRole.SECURITY, context_one, config)
+    second = library.render(AgentRole.SECURITY, context_two, config)
+
+    assert first.version == second.version
+    assert first.messages != second.messages

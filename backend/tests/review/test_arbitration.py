@@ -1,6 +1,9 @@
 import json
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from code_review.parsing.context import LineAnchor, ReviewContext
 from code_review.prompting.templates import PromptLibrary
 from code_review.review.arbitration import arbitrate
@@ -14,6 +17,8 @@ from code_review.review.contracts import (
     RawFinding,
     ReviewConfig,
     Severity,
+    TokenUsage,
+    ToolCall,
 )
 from code_review.review.engine import build_conclusion
 from code_review.review.model import ModelRequest, ModelResult
@@ -65,26 +70,44 @@ def _context() -> ReviewContext:
 
 def _library(tmp_path: Path) -> PromptLibrary:
     (tmp_path / "review_common.md").write_text("COMMON", encoding="utf-8")
+    (tmp_path / "arbitration.md").write_text("ARBITRATION-MARKER", encoding="utf-8")
     for role in AgentRole:
         (tmp_path / f"{role.value}.md").write_text(f"ROLE:{role.value}", encoding="utf-8")
-    (tmp_path / "arbitration.md").write_text("ARBITRATION-MARKER", encoding="utf-8")
     return PromptLibrary(tmp_path)
 
 
-class FixedModel:
-    def __init__(self, text: str) -> None:
-        self._text = text
+class ScriptedModel:
+    """按轮次返回脚本结果，未提供脚本时返回空响应。"""
+
+    def __init__(self, steps: list[ModelResult]) -> None:
+        self._steps = list(steps)
         self.requests: list[ModelRequest] = []
 
     async def complete(self, request: ModelRequest) -> ModelResult:
         self.requests.append(request)
-        return ModelResult(text=self._text)
+        if not self._steps:
+            return ModelResult(text="")
+        return self._steps.pop(0)
 
 
-async def test_final_finding_has_source_ids_and_decision(tmp_path: Path) -> None:
+def _step(*decisions: dict[str, object], usage: tuple[int, int] = (10, 5)) -> ModelResult:
+    arguments = json.dumps({"decisions": list(decisions)}, ensure_ascii=False)
+    return ModelResult(
+        text="",
+        input_tokens=usage[0],
+        output_tokens=usage[1],
+        tool_calls=(
+            ToolCall(
+                id=f"call-{abs(hash(arguments))}", name="submit_arbitration", arguments=arguments
+            ),
+        ),
+    )
+
+
+async def test_merge_and_resolve_via_tool_calls(tmp_path: Path) -> None:
     findings = (
         _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
-        _finding("logic-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
         _finding(
             "performance-1",
             AgentRole.PERFORMANCE,
@@ -101,46 +124,45 @@ async def test_final_finding_has_source_ids_and_decision(tmp_path: Path) -> None
         ),
         _finding("security-2", AgentRole.SECURITY, Severity.LOW, line=9),
     )
-    text = json.dumps(
-        {
-            "groups": [
-                {
-                    "source_ids": ["security-1", "logic-1"],
-                    "verdict": "duplicate",
-                    "rationale": "同一根因的重复意见",
-                    "final": {
-                        "severity": "high",
-                        "description": "合并后的描述",
-                        "suggestion": "合并后的建议",
-                        "confidence": 0.8,
-                    },
+    steps = [
+        _step(
+            {
+                "source_ids": ["security-1", "logic_boundary-1"],
+                "action": "merge",
+                "rationale": "同一根因",
+                "final": {
+                    "severity": "high",
+                    "description": "合并后的描述",
+                    "suggestion": "合并后的建议",
+                    "confidence": 0.8,
                 },
-                {
-                    "source_ids": ["performance-1", "conformance-1"],
-                    "verdict": "conflict",
-                    "rationale": "两个建议互斥，采用批量查询",
-                    "final": {
-                        "severity": "medium",
-                        "description": "裁决后的描述",
-                        "suggestion": "改为批量查询",
-                        "confidence": 0.6,
-                    },
+            },
+            {
+                "source_ids": ["performance-1", "conformance-1"],
+                "action": "resolve",
+                "rationale": "建议互斥，采用批量查询",
+                "final": {
+                    "severity": "medium",
+                    "description": "裁决后的描述",
+                    "suggestion": "改为批量查询",
+                    "confidence": 0.6,
                 },
-            ]
-        },
-        ensure_ascii=False,
+            },
+        ),
+        ModelResult(text="仲裁完成", input_tokens=10, output_tokens=5),
+    ]
+    model = ScriptedModel(steps)
+    outcome = await arbitrate(
+        findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
     )
-    model = FixedModel(text)
-    config = ReviewConfig(model="test-model")
-    outcome = await arbitrate(findings, _context(), config, model, prompts=_library(tmp_path))
 
     assert outcome.failures == ()
     assert [decision.id for decision in outcome.decisions] == ["arb-1", "arb-2"]
     assert outcome.decisions[0].kind == "merged"
-    assert set(outcome.decisions[0].source_ids) == {"security-1", "logic-1"}
-    assert outcome.decisions[0].rationale == "同一根因的重复意见"
     assert outcome.decisions[1].kind == "conflict_resolved"
-    assert outcome.decisions[1].rationale == "两个建议互斥，采用批量查询"
+    assert outcome.decisions[1].rationale == "建议互斥，采用批量查询"
+    assert outcome.usage == TokenUsage(input_tokens=20, output_tokens=10)
+    assert outcome.prompt_version is not None
 
     assert [finding.severity for finding in outcome.final_findings] == [
         Severity.HIGH,
@@ -148,50 +170,235 @@ async def test_final_finding_has_source_ids_and_decision(tmp_path: Path) -> None
         Severity.LOW,
     ]
     first = outcome.final_findings[0]
-    assert first.source_ids == ("security-1", "logic-1")
+    assert first.source_ids == ("security-1", "logic_boundary-1")
     assert first.decision_ids == ("arb-1",)
     assert first.description == "合并后的描述"
     second = outcome.final_findings[1]
     assert set(second.source_ids) == {"performance-1", "conformance-1"}
-    assert second.decision_ids == ("arb-2",)
     assert second.suggestion == "改为批量查询"
     third = outcome.final_findings[2]
     assert third.source_ids == ("security-2",)
     assert third.decision_ids == ()
 
+    tool_messages = [message for message in model.requests[1].messages if message.role == "tool"]
+    assert tool_messages
+    assert all(message.tool_call_id for message in tool_messages)
 
-async def test_invalid_arbitration_reference_preserves_findings(tmp_path: Path) -> None:
+
+async def test_dismiss_removes_finding(tmp_path: Path) -> None:
     findings = (
         _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
-        _finding("logic-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
-        _finding("performance-1", AgentRole.PERFORMANCE, Severity.MEDIUM, line=5),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+        _finding("security-2", AgentRole.SECURITY, Severity.LOW, line=9),
     )
-    text = json.dumps(
-        {
-            "groups": [
-                {
-                    "source_ids": ["ghost-1", "security-1"],
-                    "verdict": "duplicate",
-                    "rationale": "bad",
-                },
-                {
-                    "source_ids": ["logic-1", "performance-1"],
-                    "verdict": "duplicate",
-                    "rationale": "ok",
-                },
-            ]
-        }
+    steps = [
+        _step(
+            {"source_ids": ["security-2"], "action": "dismiss", "rationale": "误报，与实际行为不符"}
+        )
+    ]
+    model = ScriptedModel(steps)
+    outcome = await arbitrate(
+        findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
     )
-    model = FixedModel(text)
-    config = ReviewConfig(model="test-model")
-    outcome = await arbitrate(findings, _context(), config, model, prompts=_library(tmp_path))
+
+    assert outcome.decisions[0].kind == "dismissed"
+    assert outcome.decisions[0].rationale == "误报，与实际行为不符"
+    sources = {source for finding in outcome.final_findings for source in finding.source_ids}
+    assert sources == {"security-1", "logic_boundary-1"}
+    assert len(outcome.final_findings) == 2
+
+
+async def test_invalid_reference_rejected_with_feedback(tmp_path: Path) -> None:
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    steps = [
+        _step({"source_ids": ["ghost-1", "security-1"], "action": "merge", "rationale": "bad"}),
+        ModelResult(text="done"),
+    ]
+    model = ScriptedModel(steps)
+    outcome = await arbitrate(
+        findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
+    )
 
     assert any("ghost-1" in failure for failure in outcome.failures)
+    tool_messages = [message for message in model.requests[1].messages if message.role == "tool"]
+    assert any("ghost-1" in message.content for message in tool_messages)
     sources = {source for finding in outcome.final_findings for source in finding.source_ids}
-    assert sources == {"security-1", "logic-1", "performance-1"}
-    merged = [finding for finding in outcome.final_findings if finding.decision_ids]
-    assert len(merged) == 1
-    assert set(merged[0].source_ids) == {"logic-1", "performance-1"}
+    assert sources == {"security-1", "logic_boundary-1"}
+
+
+async def test_resolve_without_final_needs_review(tmp_path: Path) -> None:
+    findings = (
+        _finding(
+            "performance-1",
+            AgentRole.PERFORMANCE,
+            Severity.MEDIUM,
+            line=5,
+            suggestion="改为批量查询",
+        ),
+        _finding(
+            "conformance-1",
+            AgentRole.CONFORMANCE,
+            Severity.MEDIUM,
+            line=5,
+            suggestion="保持逐条查询",
+        ),
+    )
+    steps = [
+        _step(
+            {
+                "source_ids": ["performance-1", "conformance-1"],
+                "action": "resolve",
+                "rationale": "证据不足，无法裁决",
+            }
+        )
+    ]
+    outcome = await arbitrate(
+        findings,
+        _context(),
+        ReviewConfig(model="test-model"),
+        ScriptedModel(steps),
+        prompts=_library(tmp_path),
+    )
+
+    assert outcome.decisions[0].kind == "needs_review"
+    assert len(outcome.final_findings) == 2
+    assert all(finding.decision_ids == ("arb-1",) for finding in outcome.final_findings)
+
+
+async def test_duplicate_claim_is_rejected(tmp_path: Path) -> None:
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+        _finding("security-2", AgentRole.SECURITY, Severity.LOW, line=9),
+    )
+    steps = [
+        _step(
+            {
+                "source_ids": ["security-1", "logic_boundary-1"],
+                "action": "merge",
+                "rationale": "ok",
+            },
+            {
+                "source_ids": ["logic_boundary-1", "security-2"],
+                "action": "merge",
+                "rationale": "again",
+            },
+        )
+    ]
+    outcome = await arbitrate(
+        findings,
+        _context(),
+        ReviewConfig(model="test-model"),
+        ScriptedModel(steps),
+        prompts=_library(tmp_path),
+    )
+
+    assert len(outcome.decisions) == 1
+    assert any("已被其他裁决处理" in failure for failure in outcome.failures)
+    assert len(outcome.final_findings) == 2
+
+
+async def test_single_finding_skips_model(tmp_path: Path) -> None:
+    findings = (_finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),)
+    model = ScriptedModel([])
+
+    outcome = await arbitrate(
+        findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
+    )
+
+    assert model.requests == []
+    assert len(outcome.final_findings) == 1
+
+
+async def test_merge_disabled_rejects_merge(tmp_path: Path) -> None:
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    steps = [
+        _step(
+            {"source_ids": ["security-1", "logic_boundary-1"], "action": "merge", "rationale": "x"}
+        )
+    ]
+    config = ReviewConfig(model="test-model", dedup_enabled=False)
+
+    outcome = await arbitrate(
+        findings, _context(), config, ScriptedModel(steps), prompts=_library(tmp_path)
+    )
+
+    assert any("语义去重已关闭" in failure for failure in outcome.failures)
+    assert len(outcome.final_findings) == 2
+
+
+async def test_max_rounds_stops_loop(tmp_path: Path) -> None:
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    steps = [
+        _step(
+            {"source_ids": ["security-1", "logic_boundary-1"], "action": "merge", "rationale": "ok"}
+        ),
+        _step(
+            {
+                "source_ids": ["security-1", "logic_boundary-1"],
+                "action": "keep",
+                "rationale": "again",
+            }
+        ),
+        _step({"source_ids": ["security-1"], "action": "keep", "rationale": "third"}),
+    ]
+    config = ReviewConfig(model="test-model", arbitration_max_rounds=1)
+    model = ScriptedModel(steps)
+
+    outcome = await arbitrate(findings, _context(), config, model, prompts=_library(tmp_path))
+
+    assert len(model.requests) == 1
+    assert len(outcome.decisions) == 1
+
+
+async def test_final_ids_follow_sort_order(tmp_path: Path) -> None:
+    findings = (
+        _finding("a-1", AgentRole.SECURITY, Severity.LOW, line=1, path="src/a.py"),
+        _finding("b-1", AgentRole.SECURITY, Severity.HIGH, line=3, path="src/b.py"),
+    )
+    outcome = await arbitrate(
+        findings,
+        _context(),
+        ReviewConfig(model="test-model"),
+        ScriptedModel([]),
+        prompts=_library(tmp_path),
+    )
+
+    assert [finding.id for finding in outcome.final_findings] == ["final-1", "final-2"]
+    assert [finding.severity for finding in outcome.final_findings] == [
+        Severity.HIGH,
+        Severity.LOW,
+    ]
+
+
+async def test_findings_grouped_by_file_and_severity(tmp_path: Path) -> None:
+    findings = (
+        _finding("b-1", AgentRole.SECURITY, Severity.LOW, line=1, path="src/b.py"),
+        _finding("b-2", AgentRole.SECURITY, Severity.HIGH, line=3, path="src/b.py"),
+        _finding("a-1", AgentRole.SECURITY, Severity.MEDIUM, line=2, path="src/a.py"),
+    )
+    model = ScriptedModel([])
+
+    await arbitrate(
+        findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
+    )
+
+    user = model.requests[0].messages[-1].content
+    b_group = user.index("- 文件 src/b.py")
+    a_group = user.index("- 文件 src/a.py")
+    assert b_group < a_group
+    assert user.index("b-2", b_group) < user.index("b-1", b_group)
+    assert "位置(new)" in user
+    assert "证据:" in user
 
 
 def test_conclusion_order_and_partial_coverage() -> None:
@@ -215,18 +422,8 @@ def test_conclusion_order_and_partial_coverage() -> None:
     assert build_conclusion((_final(Severity.LOW),), partial, 3).verdict == "yellow"
 
 
-async def test_disabled_arbitration_keeps_raw_findings(tmp_path: Path) -> None:
-    findings = (
-        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
-        _finding("logic-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
-    )
-    model = FixedModel('{"groups": []}')
-    config = ReviewConfig(model="test-model", dedup_enabled=False, arbitration_enabled=False)
+def test_decision_input_requires_rationale() -> None:
+    with pytest.raises(ValidationError):
+        from code_review.review.arbitration import DecisionInput
 
-    outcome = await arbitrate(findings, _context(), config, model, prompts=_library(tmp_path))
-
-    assert model.requests == []
-    assert outcome.decisions == ()
-    assert len(outcome.final_findings) == 2
-    sources = {finding.source_ids[0] for finding in outcome.final_findings}
-    assert sources == {"security-1", "logic-1"}
+        DecisionInput(source_ids=("a",), action="merge", rationale="")

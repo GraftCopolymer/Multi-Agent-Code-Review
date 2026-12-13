@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Literal
 
 import structlog
@@ -9,33 +10,39 @@ from code_review.prompting.templates import PromptLibrary
 from code_review.review.contracts import (
     SEVERITY_RANK,
     ArbitrationDecision,
+    ChatMessage,
     FinalFinding,
     RawFinding,
     ReviewConfig,
     Severity,
+    TokenUsage,
+    ToolCall,
+    ToolSpec,
 )
-from code_review.review.jsonio import extract_json_object
 from code_review.review.model import ModelClient, ModelRequest, ModelResult
 
 logger = structlog.get_logger()
 
+_TOOL_NAME = "submit_arbitration"
+_LABEL = "arbitration"
 
-class FinalOverride(BaseModel):
-    model_config = ConfigDict(frozen=True)
 
+class FinalOverrideInput(BaseModel):
     severity: Severity
-    description: str
-    suggestion: str
+    description: str = Field(min_length=1)
+    suggestion: str = Field(min_length=1)
     confidence: float = Field(ge=0, le=1)
 
 
-class GroupVerdict(BaseModel):
-    model_config = ConfigDict(frozen=True)
+class DecisionInput(BaseModel):
+    source_ids: tuple[str, ...] = Field(min_length=1)
+    action: Literal["merge", "resolve", "dismiss", "keep"]
+    rationale: str = Field(min_length=1)
+    final: FinalOverrideInput | None = None
 
-    source_ids: tuple[str, ...]
-    verdict: Literal["duplicate", "conflict", "distinct"]
-    rationale: str = ""
-    final: FinalOverride | None = None
+
+class ArbitrationToolInput(BaseModel):
+    decisions: tuple[DecisionInput, ...] = Field(min_length=1)
 
 
 class ArbitrationOutcome(BaseModel):
@@ -44,6 +51,44 @@ class ArbitrationOutcome(BaseModel):
     decisions: tuple[ArbitrationDecision, ...] = ()
     failures: tuple[str, ...] = ()
     final_findings: tuple[FinalFinding, ...] = ()
+    usage: TokenUsage = TokenUsage()
+    prompt_version: str | None = None
+
+
+class _MergedGroup(BaseModel):
+    source_ids: tuple[str, ...]
+    decision_id: str
+    base: RawFinding
+    final: FinalOverrideInput | None
+
+
+class _State:
+    def __init__(self) -> None:
+        self.decisions: list[ArbitrationDecision] = []
+        self.failures: list[str] = []
+        self.claimed: set[str] = set()
+        self.dismissed: set[str] = set()
+        self.linked: dict[str, list[str]] = {}
+        self.merged: list[_MergedGroup] = []
+
+
+def _tool_spec(config: ReviewConfig) -> ToolSpec:
+    allowed = ["dismiss", "keep"]
+    if config.dedup_enabled:
+        allowed.insert(0, "merge")
+    if config.arbitration_enabled:
+        allowed.insert(1, "resolve")
+    description = (
+        "提交一批仲裁裁决。允许的 action: "
+        + ", ".join(allowed)
+        + "。每条裁决必须包含 source_ids、action、rationale；merge/resolve 可附 final。"
+        "一次调用可以提交多组裁决，意见被处理后不可再次引用。"
+    )
+    return ToolSpec(
+        name=_TOOL_NAME,
+        description=description,
+        parameters=ArbitrationToolInput.model_json_schema(),
+    )
 
 
 async def arbitrate(
@@ -54,150 +99,213 @@ async def arbitrate(
     *,
     prompts: PromptLibrary | None = None,
 ) -> ArbitrationOutcome:
-    if not raw_findings or (not config.dedup_enabled and not config.arbitration_enabled):
-        return _passthrough(raw_findings)
+    if len(raw_findings) < 2 or (not config.dedup_enabled and not config.arbitration_enabled):
+        return _finalize(raw_findings, _State(), TokenUsage(), None)
     library = prompts if prompts is not None else PromptLibrary()
     prompt = library.render_arbitration(context, raw_findings, config)
-    request = ModelRequest(
-        model=config.model, messages=prompt.messages, temperature=config.temperature
-    )
+    state = _State()
+    spec = _tool_spec(config)
+    messages: list[ChatMessage] = list(prompt.messages)
+    usage = TokenUsage()
     timeout_reason = f"仲裁模型调用超过 {config.request_timeout_seconds}s 超时"
-    try:
-        async with asyncio.timeout(config.request_timeout_seconds):
-            result: ModelResult = await model.complete(request)
-    except TimeoutError:
-        return _passthrough(raw_findings, (timeout_reason,))
-    except Exception as exc:
-        return _passthrough(raw_findings, (f"仲裁模型调用失败: {type(exc).__name__}",))
-    try:
-        groups, group_failures = _parse_groups(result.text)
-    except ValueError as exc:
-        return _passthrough(raw_findings, (f"仲裁输出无法解析: {exc}",))
-    return _assemble(raw_findings, groups, group_failures, config)
-
-
-def _passthrough(
-    raw_findings: tuple[RawFinding, ...], failures: tuple[str, ...] = ()
-) -> ArbitrationOutcome:
-    finals = tuple(
-        FinalFinding(
-            id=f"final-{index + 1}",
-            location=finding.location,
-            kind=finding.kind,
-            description=finding.description,
-            severity=finding.severity,
-            suggestion=finding.suggestion,
-            confidence=finding.confidence,
-            source_ids=(finding.id,),
-            decision_ids=(),
+    for round_index in range(1, config.arbitration_max_rounds + 1):
+        request = ModelRequest(
+            model=config.model,
+            messages=tuple(messages),
+            temperature=config.temperature,
+            seed=config.seed,
+            label=f"{_LABEL}:round-{round_index}",
+            tools=(spec,),
         )
-        for index, finding in enumerate(raw_findings)
-    )
-    return ArbitrationOutcome(decisions=(), failures=failures, final_findings=_sorted(finals))
-
-
-def _sorted(finals: tuple[FinalFinding, ...]) -> tuple[FinalFinding, ...]:
-    return tuple(
-        sorted(
-            finals,
-            key=lambda finding: (
-                SEVERITY_RANK[finding.severity],
-                finding.location.path,
-                finding.location.start_line,
-            ),
-        )
-    )
-
-
-def _parse_groups(text: str) -> tuple[tuple[GroupVerdict, ...], tuple[str, ...]]:
-    payload = extract_json_object(text)
-    if not isinstance(payload.get("groups"), list):
-        raise ValueError("顶层必须是含 groups 数组的 JSON 对象")
-    groups: list[GroupVerdict] = []
-    failures: list[str] = []
-    for index, item in enumerate(payload["groups"]):
         try:
-            groups.append(GroupVerdict.model_validate(item))
-        except ValidationError:
-            failures.append(f"仲裁组 {index + 1} 格式不合法")
-    return tuple(groups), tuple(failures)
+            async with asyncio.timeout(config.request_timeout_seconds):
+                result: ModelResult = await model.complete(request)
+        except TimeoutError:
+            state.failures.append(timeout_reason)
+            break
+        except Exception as exc:
+            reason = f"仲裁模型调用失败: {type(exc).__name__}: {str(exc)[:200]}"
+            logger.warning("arbitration_call_failed", label=request.label, reason=reason)
+            state.failures.append(reason)
+            break
+        usage = usage + TokenUsage(
+            input_tokens=result.input_tokens or 0, output_tokens=result.output_tokens or 0
+        )
+        if not result.tool_calls:
+            break
+        messages.append(
+            ChatMessage(role="assistant", content=result.text, tool_calls=result.tool_calls)
+        )
+        for call in result.tool_calls:
+            messages.append(_execute_tool_call(call, raw_findings, state, config))
+    return _finalize(raw_findings, state, usage, prompt.version)
 
 
-def _assemble(
-    raw_findings: tuple[RawFinding, ...],
-    groups: tuple[GroupVerdict, ...],
-    group_failures: tuple[str, ...],
-    config: ReviewConfig,
-) -> ArbitrationOutcome:
+def _execute_tool_call(
+    call: ToolCall, raw_findings: tuple[RawFinding, ...], state: _State, config: ReviewConfig
+) -> ChatMessage:
+    logger.info("tool_call", label=_LABEL, tool=call.name, arguments=call.arguments)
+    if call.name != _TOOL_NAME:
+        state.failures.append(f"未知工具: {call.name}")
+        return ChatMessage(role="tool", content=f"未知工具: {call.name}", tool_call_id=call.id)
+    try:
+        payload = ArbitrationToolInput.model_validate_json(call.arguments)
+    except ValidationError as exc:
+        reason = f"工具参数不合法: {exc.error_count()} 处错误"
+        state.failures.append(reason)
+        logger.info("tool_result", label=_LABEL, tool=call.name, result=reason)
+        return ChatMessage(role="tool", content=reason, tool_call_id=call.id)
     findings_by_id = {finding.id: finding for finding in raw_findings}
-    decisions: list[ArbitrationDecision] = []
-    failures: list[str] = list(group_failures)
-    claimed: set[str] = set()
-    merged: list[FinalFinding] = []
-    for group in groups:
-        unknown = [sid for sid in group.source_ids if sid not in findings_by_id]
-        if unknown:
-            failures.append(f"仲裁组引用未知意见 ID: {', '.join(unknown)}")
-            continue
-        repeated = sorted({sid for sid in group.source_ids if sid in claimed})
-        if repeated:
-            failures.append(f"意见被多个仲裁组重复引用: {', '.join(repeated)}")
-            continue
-        if group.verdict == "distinct":
-            continue
-        if group.verdict == "duplicate" and not config.dedup_enabled:
-            logger.warning(
-                "arbitration_group_skipped", verdict="duplicate", reason="语义去重已关闭"
-            )
-            continue
-        if group.verdict == "conflict" and not config.arbitration_enabled:
-            logger.warning("arbitration_group_skipped", verdict="conflict", reason="冲突仲裁已关闭")
-            continue
-        if len(set(group.source_ids)) < 2:
-            failures.append("仲裁组至少需要两条不同意见")
-            continue
-        claimed.update(group.source_ids)
-        decision_id = f"arb-{len(decisions) + 1}"
-        sources = [findings_by_id[sid] for sid in group.source_ids]
+    feedback = [
+        _apply_decision(decision, index, findings_by_id, state, config)
+        for index, decision in enumerate(payload.decisions)
+    ]
+    result = json.dumps({"results": feedback}, ensure_ascii=False)
+    logger.info("tool_result", label=_LABEL, tool=call.name, result=result)
+    return ChatMessage(role="tool", content=result, tool_call_id=call.id)
+
+
+def _apply_decision(
+    decision: DecisionInput,
+    index: int,
+    findings_by_id: dict[str, RawFinding],
+    state: _State,
+    config: ReviewConfig,
+) -> dict[str, str]:
+    outcome: dict[str, str] = {"decision_index": str(index)}
+
+    def reject(reason: str) -> dict[str, str]:
+        state.failures.append(f"第 {index + 1} 条裁决被拒绝: {reason}")
+        outcome["rejected_reason"] = reason
+        return outcome
+
+    seen: set[str] = set()
+    source_ids: list[str] = []
+    for sid in decision.source_ids:
+        if sid not in seen:
+            seen.add(sid)
+            source_ids.append(sid)
+    unknown = [sid for sid in source_ids if sid not in findings_by_id]
+    if unknown:
+        return reject(f"引用未知意见 ID: {', '.join(unknown)}")
+    repeated = [sid for sid in source_ids if sid in state.claimed]
+    if repeated:
+        return reject(f"意见已被其他裁决处理: {', '.join(repeated)}")
+    min_count = 2 if decision.action in ("merge", "resolve") else 1
+    if len(source_ids) < min_count:
+        return reject(f"{decision.action} 至少需要 {min_count} 条意见")
+    if decision.action == "merge" and not config.dedup_enabled:
+        return reject("语义去重已关闭，不能 merge")
+    if decision.action == "resolve" and not config.arbitration_enabled:
+        return reject("冲突仲裁已关闭，不能 resolve")
+    decision_id = f"arb-{len(state.decisions) + 1}"
+    if decision.action == "merge":
+        kind: Literal["merged", "conflict_resolved", "dismissed", "kept", "needs_review"] = "merged"
+        sources = [findings_by_id[sid] for sid in source_ids]
         top = min(sources, key=lambda finding: SEVERITY_RANK[finding.severity])
-        decisions.append(
-            ArbitrationDecision(
-                id=decision_id,
-                kind="merged" if group.verdict == "duplicate" else "conflict_resolved",
-                source_ids=tuple(group.source_ids),
-                rationale=group.rationale,
+        state.merged.append(
+            _MergedGroup(
+                source_ids=tuple(source_ids),
+                decision_id=decision_id,
+                base=top,
+                final=decision.final,
             )
         )
-        merged.append(
-            FinalFinding(
-                id=f"final-{len(merged) + 1}",
-                location=top.location,
-                kind=top.kind,
-                description=group.final.description if group.final else top.description,
-                severity=group.final.severity if group.final else top.severity,
-                suggestion=group.final.suggestion if group.final else top.suggestion,
-                confidence=group.final.confidence if group.final else top.confidence,
-                source_ids=tuple(group.source_ids),
-                decision_ids=(decision_id,),
+        effect = f"合并 {', '.join(source_ids)} 为一条最终意见"
+    elif decision.action == "resolve":
+        if decision.final is None:
+            kind = "needs_review"
+            effect = f"冲突待复核，保留 {', '.join(source_ids)}"
+        else:
+            kind = "conflict_resolved"
+            sources = [findings_by_id[sid] for sid in source_ids]
+            top = min(sources, key=lambda finding: SEVERITY_RANK[finding.severity])
+            state.merged.append(
+                _MergedGroup(
+                    source_ids=tuple(source_ids),
+                    decision_id=decision_id,
+                    base=top,
+                    final=decision.final,
+                )
             )
+            effect = f"裁决 {', '.join(source_ids)} 为一条结论"
+    elif decision.action == "dismiss":
+        kind = "dismissed"
+        state.dismissed.update(source_ids)
+        effect = f"删除 {', '.join(source_ids)}"
+    else:
+        kind = "kept"
+        effect = f"保留 {', '.join(source_ids)} 相互独立"
+    state.claimed.update(source_ids)
+    if kind in ("kept", "needs_review"):
+        for sid in source_ids:
+            state.linked.setdefault(sid, []).append(decision_id)
+    state.decisions.append(
+        ArbitrationDecision(
+            id=decision_id, kind=kind, source_ids=tuple(source_ids), rationale=decision.rationale
         )
-    rest = [finding for finding in raw_findings if finding.id not in claimed]
-    passthrough = tuple(
-        FinalFinding(
-            id=f"final-{len(merged) + index + 1}",
-            location=finding.location,
-            kind=finding.kind,
-            description=finding.description,
-            severity=finding.severity,
-            suggestion=finding.suggestion,
-            confidence=finding.confidence,
-            source_ids=(finding.id,),
-            decision_ids=(),
-        )
-        for index, finding in enumerate(rest)
     )
+    outcome["decision_id"] = decision_id
+    outcome["effect"] = effect
+    return outcome
+
+
+def _finalize(
+    raw_findings: tuple[RawFinding, ...],
+    state: _State,
+    usage: TokenUsage,
+    prompt_version: str | None,
+    failures: tuple[str, ...] = (),
+) -> ArbitrationOutcome:
+    consumed: set[str] = set()
+    finals: list[FinalFinding] = []
+    for group in state.merged:
+        consumed.update(group.source_ids)
+        finals.append(
+            FinalFinding(
+                id="pending",
+                location=group.base.location,
+                kind=group.base.kind,
+                description=group.final.description if group.final else group.base.description,
+                severity=group.final.severity if group.final else group.base.severity,
+                suggestion=group.final.suggestion if group.final else group.base.suggestion,
+                confidence=group.final.confidence if group.final else group.base.confidence,
+                source_ids=group.source_ids,
+                decision_ids=(group.decision_id,),
+            )
+        )
+    for finding in raw_findings:
+        if finding.id in consumed or finding.id in state.dismissed:
+            continue
+        finals.append(
+            FinalFinding(
+                id="pending",
+                location=finding.location,
+                kind=finding.kind,
+                description=finding.description,
+                severity=finding.severity,
+                suggestion=finding.suggestion,
+                confidence=finding.confidence,
+                source_ids=(finding.id,),
+                decision_ids=tuple(state.linked.get(finding.id, ())),
+            )
+        )
+    ordered = sorted(
+        finals,
+        key=lambda finding: (
+            SEVERITY_RANK[finding.severity],
+            finding.location.path,
+            finding.location.start_line,
+        ),
+    )
+    numbered = [
+        finding.model_copy(update={"id": f"final-{index + 1}"})
+        for index, finding in enumerate(ordered)
+    ]
     return ArbitrationOutcome(
-        decisions=tuple(decisions),
-        failures=tuple(failures),
-        final_findings=_sorted(tuple(merged) + passthrough),
+        decisions=tuple(state.decisions),
+        failures=tuple(state.failures) + failures,
+        final_findings=tuple(numbered),
+        usage=usage,
+        prompt_version=prompt_version,
     )

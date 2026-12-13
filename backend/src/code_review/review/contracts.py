@@ -153,11 +153,29 @@ class TokenUsage(BaseModel):
         )
 
 
+class ToolCall(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    arguments: str
+
+
+class ToolSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+
+
 class ChatMessage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    role: Literal["system", "user", "assistant"]
-    content: str
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = ""
+    tool_call_id: str | None = None
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 class ReviewConfig(BaseModel):
@@ -201,7 +219,7 @@ class ArbitrationDecision(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str
-    kind: Literal["merged", "conflict_resolved"]
+    kind: Literal["merged", "conflict_resolved", "dismissed", "kept", "needs_review"]
     source_ids: tuple[str, ...]
     rationale: str
 
