@@ -1,0 +1,13 @@
+diff --git a/src/old_name.py b/src/new_name.py
+similarity index 88%
+rename from src/old_name.py
+rename to src/new_name.py
+--- a/src/old_name.py
++++ b/src/new_name.py
+@@ -1,5 +1,5 @@
+ def greet(name):
+-    message = "hi"
++    message = "hello"
+     return message
+
+ def unused():
