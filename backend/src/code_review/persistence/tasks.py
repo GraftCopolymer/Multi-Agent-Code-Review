@@ -1,9 +1,10 @@
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import JSON, CursorResult, String, Uuid, case, update
+from sqlalchemy import JSON, CursorResult, String, Update, Uuid, case, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -83,27 +84,32 @@ def _to_model(record: ReviewTaskRecord) -> ReviewTask:
 
 
 def apply_transition(
-    record_type: type[Base], task_id: UUID, expected: TaskState, next: TaskState
-) -> Any:
+    task_id: UUID, expected: TaskState, next: TaskState, *, now: datetime
+) -> Update:
     """构造带预期状态 CAS 的 UPDATE 语句，运行与终态时间在同一语句内写入。"""
     values: dict[str, Any] = {"state": next.value}
     if next is TaskState.RUNNING:
         values["started_at"] = case(
-            (record_type.started_at.is_(None), utcnow()),  # type: ignore[attr-defined]
-            else_=record_type.started_at,  # type: ignore[attr-defined]
+            (ReviewTaskRecord.started_at.is_(None), now), else_=ReviewTaskRecord.started_at
         )
     if next in TERMINAL_STATES:
-        values["ended_at"] = utcnow()
+        values["ended_at"] = now
     return (
-        update(record_type)
-        .where(record_type.id == task_id, record_type.state == expected.value)  # type: ignore[attr-defined]
+        update(ReviewTaskRecord)
+        .where(ReviewTaskRecord.id == task_id, ReviewTaskRecord.state == expected.value)
         .values(**values)
     )
 
 
 class TaskStore:
-    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        *,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
         self._sessionmaker = sessionmaker
+        self._clock = clock
 
     async def create(self, draft: ReviewDraft) -> ReviewTask:
         task = ReviewTask(
@@ -138,7 +144,7 @@ class TaskStore:
         async with self._sessionmaker() as session:
             result = cast(
                 CursorResult[Any],
-                await session.execute(apply_transition(ReviewTaskRecord, task_id, expected, next)),
+                await session.execute(apply_transition(task_id, expected, next, now=self._clock())),
             )
             await session.commit()
             return result.rowcount == 1

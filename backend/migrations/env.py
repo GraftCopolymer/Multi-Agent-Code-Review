@@ -7,7 +7,7 @@ config = context.config
 
 
 def _database_url() -> str:
-    url = os.environ.get("ALEMBIC_DATABASE_URL") or config.get_main_option("sqlalchemy.url")
+    url = config.get_main_option("sqlalchemy.url") or os.environ.get("ALEMBIC_DATABASE_URL")
     if not url:
         raise RuntimeError("数据库 URL 未配置：设置 ALEMBIC_DATABASE_URL 或 alembic.ini")
     return url

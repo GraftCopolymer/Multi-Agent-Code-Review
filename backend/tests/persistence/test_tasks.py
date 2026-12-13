@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -94,18 +95,21 @@ async def test_terminal_status_is_immutable(tmp_path: Path) -> None:
     assert loaded.state is TaskState.COMPLETED
     assert loaded.started_at is not None
     assert loaded.ended_at is not None
+    assert loaded.started_at.tzinfo is UTC
+    assert loaded.ended_at.tzinfo is UTC
 
 
-def test_draft_requires_exactly_one_owner() -> None:
+def test_draft_requires_an_owner() -> None:
     target = ReviewTarget(kind="snippet", object_key="pasted-snippet", version="inline-1")
     with pytest.raises(ValidationError):
         ReviewDraft(trigger="quick", source="snippet", target=target, config_snapshot={})
-    with pytest.raises(ValidationError):
-        ReviewDraft(
-            project_id=uuid.uuid4(),
-            requested_by=uuid.uuid4(),
-            trigger="manual",
-            source="snippet",
-            target=target,
-            config_snapshot={},
-        )
+    project_and_user = ReviewDraft(
+        project_id=uuid.uuid4(),
+        requested_by=uuid.uuid4(),
+        trigger="manual",
+        source="snippet",
+        target=target,
+        config_snapshot={},
+    )
+    assert project_and_user.project_id is not None
+    assert project_and_user.requested_by is not None

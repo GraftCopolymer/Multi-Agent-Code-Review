@@ -38,9 +38,9 @@ class ReviewDraft(BaseModel):
     config_snapshot: dict[str, Any]
 
     @model_validator(mode="after")
-    def _validate_single_owner(self) -> "ReviewDraft":
-        if (self.project_id is None) == (self.requested_by is None):
-            raise ValueError("任务必须且只能归属一个项目或用户")
+    def _validate_owner(self) -> "ReviewDraft":
+        if self.project_id is None and self.requested_by is None:
+            raise ValueError("任务必须归属一个项目或用户")
         return self
 
 
