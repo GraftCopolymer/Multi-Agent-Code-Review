@@ -1,0 +1,204 @@
+import asyncio
+import json
+from pathlib import Path
+
+from pydantic import SecretStr
+
+from code_review.parsing.context import LineAnchor, ReviewContext
+from code_review.prompting.templates import PromptLibrary
+from code_review.review.agents import run_agents
+from code_review.review.contracts import (
+    AGENT_ORDER,
+    AgentRole,
+    ReviewConfig,
+)
+from code_review.review.model import ChatMessage, ModelRequest, ModelResult
+
+
+def _context() -> ReviewContext:
+    return ReviewContext(
+        raw_input="@@ -1,8 +1,8 @@\n context\n-old\n+new",
+        anchors=tuple(
+            LineAnchor(path="src/app.py", side="new", line=number) for number in range(1, 9)
+        ),
+    )
+
+
+def _finding(
+    agent: str, *, path: str = "src/app.py", line: int = 2, severity: str = "high"
+) -> dict[str, object]:
+    return {
+        "location": {"path": path, "side": "new", "start_line": line, "end_line": line},
+        "kind": "demo",
+        "description": f"{agent} finding",
+        "severity": severity,
+        "suggestion": "fix it",
+        "confidence": 0.7,
+        "trigger": "when input is empty",
+        "impact": "request fails",
+        "evidence": [],
+    }
+
+
+def _payload(*findings: dict[str, object]) -> str:
+    return json.dumps({"findings": list(findings)}, ensure_ascii=False)
+
+
+class ScriptedModel:
+    """按角色脚本返回响应的假模型：支持到达屏障、按角色延迟与固定用量。"""
+
+    def __init__(
+        self,
+        responses: dict[str, str],
+        *,
+        barrier: int | None = None,
+        delays: dict[str, float] | None = None,
+        usage: tuple[int, int] = (11, 7),
+    ) -> None:
+        self.requests: list[ModelRequest] = []
+        self._responses = responses
+        self._barrier = barrier
+        self._arrived = 0
+        self._barrier_event = asyncio.Event()
+        self._delays = delays or {}
+        self._usage = usage
+
+    def role_of(self, request: ModelRequest) -> AgentRole | None:
+        joined = "\n".join(message.content for message in request.messages)
+        for role in AgentRole:
+            if f"ROLE:{role.value}" in joined:
+                return role
+        return None
+
+    async def complete(self, request: ModelRequest) -> ModelResult:
+        self.requests.append(request)
+        role = self.role_of(request)
+        if self._barrier is not None:
+            self._arrived += 1
+            if self._arrived >= self._barrier:
+                self._barrier_event.set()
+            else:
+                await asyncio.wait_for(self._barrier_event.wait(), timeout=5)
+        if role is not None and role.value in self._delays:
+            await asyncio.sleep(self._delays[role.value])
+        text = self._responses.get(role.value, "") if role is not None else ""
+        return ModelResult(text=text, input_tokens=self._usage[0], output_tokens=self._usage[1])
+
+
+def _library(tmp_path: Path) -> PromptLibrary:
+    (tmp_path / "review_common.md").write_text("COMMON RULES v1", encoding="utf-8")
+    for role in AgentRole:
+        (tmp_path / f"{role.value}.md").write_text(f"ROLE:{role.value} scope", encoding="utf-8")
+    return PromptLibrary(tmp_path)
+
+
+async def test_enabled_agents_run_independently(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    responses = {
+        role.value: _payload(_finding(role.value, line=index + 2))
+        for index, role in enumerate(AGENT_ORDER)
+    }
+    model = ScriptedModel(responses, barrier=4)
+    config = ReviewConfig(model="test-model", context_level="files")
+
+    batch = await run_agents(_context(), config, model, prompts=library)
+
+    assert batch.failed == ()
+    assert batch.succeeded == AGENT_ORDER
+    assert len(model.requests) == 4
+    for request in model.requests:
+        role = model.role_of(request)
+        assert role is not None
+        joined = "\n".join(message.content for message in request.messages)
+        assert f"ROLE:{role.value}" in joined
+        others = [item for item in AgentRole if item != role]
+        assert all(f"ROLE:{item.value}" not in joined for item in others)
+    assert [finding.agent for finding in batch.raw_findings] == list(AGENT_ORDER)
+    assert batch.usage.input_tokens == 44
+    assert batch.usage.output_tokens == 28
+
+
+async def test_invalid_location_and_severity_are_rejected(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    payload = _payload(
+        _finding("security", line=2, severity="high"),
+        _finding("security", line=2, severity="blocker"),
+        _finding("security", line=9999),
+        _finding("security", path="src/unknown.py", line=2),
+    )
+    model = ScriptedModel({"security": payload})
+    config = ReviewConfig(model="test-model", enabled_agents=frozenset({AgentRole.SECURITY}))
+
+    batch = await run_agents(_context(), config, model, prompts=library)
+
+    assert [finding.id for finding in batch.raw_findings] == ["security-1"]
+    assert batch.raw_findings[0].agent is AgentRole.SECURITY
+    assert batch.raw_findings[0].severity.value == "high"
+    assert batch.succeeded == (AgentRole.SECURITY,)
+    assert batch.failed == ()
+
+
+async def test_one_agent_timeout_keeps_other_results(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    responses = {
+        role.value: _payload(_finding(role.value, line=index + 2))
+        for index, role in enumerate(AGENT_ORDER)
+    }
+    model = ScriptedModel(responses, delays={"security": 1.0})
+    config = ReviewConfig(model="test-model", request_timeout_seconds=0.05)
+
+    batch = await run_agents(_context(), config, model, prompts=library)
+
+    assert len(batch.failed) == 1
+    assert batch.failed[0].agent is AgentRole.SECURITY
+    assert "超时" in batch.failed[0].reason
+    assert set(batch.succeeded) == set(AGENT_ORDER) - {AgentRole.SECURITY}
+    assert len(batch.raw_findings) == 3
+
+
+async def test_async_client_propagates_usage() -> None:
+    import httpx2
+    from openai import AsyncOpenAI
+
+    from code_review.review.model import OpenAIModelClient
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path.endswith("/chat/completions")
+        body = json.loads(request.content)
+        assert body["model"] == "test-model"
+        assert body["messages"][0]["role"] == "user"
+        return httpx2.Response(
+            200,
+            json={
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+            },
+        )
+
+    transport = httpx2.MockTransport(handler)
+    async with httpx2.AsyncClient(transport=transport) as http_client:
+        client = AsyncOpenAI(
+            api_key=SecretStr("test-key").get_secret_value(),
+            base_url="https://models.test/v1",
+            http_client=http_client,
+        )
+        model = OpenAIModelClient(client)
+        request = ModelRequest(
+            model="test-model",
+            messages=(ChatMessage(role="user", content="评审这段代码"),),
+        )
+        result = await model.complete(request)
+
+    assert result.text == "ok"
+    assert result.input_tokens == 11
+    assert result.output_tokens == 7

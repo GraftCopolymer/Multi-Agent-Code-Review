@@ -1,10 +1,9 @@
-import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TaskState(StrEnum):
@@ -58,5 +57,119 @@ class ReviewTask(BaseModel):
     ended_at: datetime | None
 
 
-def next_task_id() -> uuid.UUID:
-    return uuid.uuid4()
+class AgentRole(StrEnum):
+    SECURITY = "security"
+    LOGIC_BOUNDARY = "logic_boundary"
+    PERFORMANCE = "performance"
+    CONFORMANCE = "conformance"
+
+
+AGENT_ORDER: tuple[AgentRole, ...] = (
+    AgentRole.SECURITY,
+    AgentRole.LOGIC_BOUNDARY,
+    AgentRole.PERFORMANCE,
+    AgentRole.CONFORMANCE,
+)
+
+
+class Severity(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+SEVERITY_RANK: dict[Severity, int] = {
+    Severity.CRITICAL: 0,
+    Severity.HIGH: 1,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 3,
+}
+
+
+class FindingLocation(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    side: Literal["old", "new"] = "new"
+    start_line: int
+    end_line: int
+
+
+class EvidenceRef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    side: Literal["old", "new"] = "new"
+    start_line: int
+    end_line: int
+
+
+class RawFinding(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    agent: AgentRole
+    location: FindingLocation
+    kind: str
+    description: str
+    severity: Severity
+    suggestion: str
+    confidence: float = Field(ge=0, le=1)
+    trigger: str
+    impact: str
+    evidence: tuple[EvidenceRef, ...] = ()
+
+
+class AgentRunFailure(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    agent: AgentRole
+    reason: str
+
+
+class TokenUsage(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def __add__(self, other: "TokenUsage") -> "TokenUsage":
+        return TokenUsage(
+            input_tokens=self.input_tokens + other.input_tokens,
+            output_tokens=self.output_tokens + other.output_tokens,
+        )
+
+
+class ChatMessage(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+class ReviewConfig(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    model: str
+    enabled_agents: frozenset[AgentRole] = frozenset(AgentRole)
+    context_level: Literal["diff", "files"] = "files"
+    focus: str | None = None
+    prompt_overrides: dict[AgentRole, str] = Field(default_factory=dict)
+    temperature: float = 0.0
+    use_tree_sitter: bool = True
+    max_context_bytes: int = 24_000
+    dedup_enabled: bool = True
+    arbitration_enabled: bool = True
+    request_timeout_seconds: float = 120.0
+    low_severity_green_limit: int = 3
+
+
+class AgentBatchResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    raw_findings: tuple[RawFinding, ...] = ()
+    attempted: tuple[AgentRole, ...] = ()
+    succeeded: tuple[AgentRole, ...] = ()
+    failed: tuple[AgentRunFailure, ...] = ()
+    usage: TokenUsage = TokenUsage()
