@@ -1,4 +1,4 @@
-from code_review.ingestion.diff import LineAnchor
+from code_review.ingestion.diff import ChangedFile, DiffEntry, Hunk, LineAnchor
 from code_review.parsing.context import SourceFile, SourceSnapshot, build_context
 
 
@@ -122,3 +122,111 @@ def test_context_respects_byte_budget() -> None:
     assert context.raw_input == snapshot.raw_input
     assert [block.path for block in context.file_blocks] == ["a/small.py"]
     assert [block.path for block in context.related_blocks] == ["b/big.py"]
+
+
+def _padded_python(lines: list[str]) -> tuple[str, int]:
+    """返回 (文件内容, 传入代码块的首行行号)。"""
+    padded = [f"# {'x' * 60}" for _ in range(5)] + lines
+    return "\n".join(padded) + "\n", 6
+
+
+def test_python_class_line_gets_class_block() -> None:
+    content, changed = _padded_python(["class Inventory:", "    def add(self):", "        pass"])
+    snapshot = SourceSnapshot(
+        source="github_pr",
+        version="h",
+        raw_input="d",
+        anchors=(LineAnchor(path="src/inv.py", side="new", line=changed),),
+        source_files=(SourceFile(path="src/inv.py", content=content),),
+    )
+
+    context = build_context(snapshot, use_tree_sitter=True, max_context_bytes=200)
+
+    assert context.file_blocks == ()
+    assert len(context.related_blocks) == 1
+    block = context.related_blocks[0]
+    assert block.start_line == changed
+    assert block.content.startswith("class Inventory:")
+    assert block.end_line == len(content.splitlines())
+
+
+def test_java_method_body_line_gets_method_block() -> None:
+    lines = [
+        "public class Service {",
+        "    public int compute(int value) {",
+        "        Helper helper = new Helper();",
+        "        return helper.transform(value);",
+        "    }",
+        "}",
+    ]
+    content, changed = _padded_python(lines)
+    snapshot = SourceSnapshot(
+        source="github_pr",
+        version="h",
+        raw_input="d",
+        anchors=(LineAnchor(path="src/Service.java", side="new", line=changed + 3),),
+        source_files=(SourceFile(path="src/Service.java", content=content),),
+    )
+
+    context = build_context(snapshot, use_tree_sitter=True, max_context_bytes=220)
+
+    assert len(context.related_blocks) == 1
+    block = context.related_blocks[0]
+    assert block.start_line == changed + 1
+    assert block.end_line == changed + 4
+    assert "public int compute" in block.content
+
+
+def test_python_decorator_line_gets_block() -> None:
+    content, changed = _padded_python(['@app.route("/x")', "def view():", '    return "hi"'])
+    snapshot = SourceSnapshot(
+        source="github_pr",
+        version="h",
+        raw_input="d",
+        anchors=(LineAnchor(path="src/views.py", side="new", line=changed),),
+        source_files=(SourceFile(path="src/views.py", content=content),),
+    )
+
+    context = build_context(snapshot, use_tree_sitter=True, max_context_bytes=200)
+
+    assert len(context.related_blocks) == 1
+    block = context.related_blocks[0]
+    assert block.start_line == changed
+    assert 'return "hi"' in block.content
+
+
+def test_deleted_only_hunk_uses_hunk_start_for_context() -> None:
+    content, _ = _padded_python(["def keep(value):", "    return value + 1"])
+    keep_start = next(
+        i + 1 for i, line in enumerate(content.splitlines()) if line.startswith("def keep")
+    )
+    hunk = Hunk(
+        old_start=keep_start,
+        old_length=1,
+        new_start=keep_start,
+        new_length=0,
+        entries=(DiffEntry(kind="removed", old_line=keep_start, new_line=None, text="x = 1"),),
+    )
+    snapshot = SourceSnapshot(
+        source="github_pr",
+        version="h",
+        raw_input="d",
+        anchors=(LineAnchor(path="src/gone.py", side="old", line=3),),
+        changed_files=(
+            ChangedFile(
+                path="src/gone.py",
+                old_path=None,
+                status="modified",
+                is_binary=False,
+                hunks=(hunk,),
+            ),
+        ),
+        source_files=(SourceFile(path="src/gone.py", content=content),),
+    )
+
+    context = build_context(snapshot, use_tree_sitter=True, max_context_bytes=200)
+
+    assert len(context.related_blocks) == 1
+    block = context.related_blocks[0]
+    assert block.start_line == keep_start
+    assert "def keep" in block.content

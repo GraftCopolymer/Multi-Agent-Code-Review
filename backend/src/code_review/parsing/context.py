@@ -7,7 +7,59 @@ from tree_sitter_language_pack import get_parser
 
 from code_review.ingestion.diff import ChangedFile, LineAnchor
 
-_SCOPE_MARKERS = ("function", "class", "method", "constructor", "impl", "interface")
+_SCOPE_NODES_BY_LANGUAGE: dict[str, frozenset[str]] = {
+    "python": frozenset({"function_definition", "class_definition", "decorated_definition"}),
+    "java": frozenset(
+        {
+            "method_declaration",
+            "constructor_declaration",
+            "class_declaration",
+            "interface_declaration",
+            "enum_declaration",
+            "record_declaration",
+        }
+    ),
+    "go": frozenset({"function_declaration", "method_declaration"}),
+    "rust": frozenset({"function_item", "impl_item", "trait_item"}),
+    "c": frozenset({"function_definition"}),
+    "cpp": frozenset({"function_definition", "class_specifier", "struct_specifier"}),
+    "csharp": frozenset(
+        {
+            "method_declaration",
+            "constructor_declaration",
+            "class_declaration",
+            "interface_declaration",
+            "struct_declaration",
+            "record_declaration",
+        }
+    ),
+    "ruby": frozenset({"method", "singleton_method", "class", "module"}),
+    "php": frozenset(
+        {"function_definition", "method_declaration", "class_declaration", "interface_declaration"}
+    ),
+}
+
+_JAVASCRIPT_SCOPES = frozenset(
+    {
+        "function_declaration",
+        "function",
+        "generator_function",
+        "generator_function_declaration",
+        "arrow_function",
+        "method_definition",
+        "class_declaration",
+        "class",
+    }
+)
+_TYPESCRIPT_SCOPES = _JAVASCRIPT_SCOPES | {
+    "function_signature",
+    "method_signature",
+    "abstract_class_declaration",
+    "interface_declaration",
+}
+_SCOPE_NODES_BY_LANGUAGE["javascript"] = _JAVASCRIPT_SCOPES
+_SCOPE_NODES_BY_LANGUAGE["typescript"] = _TYPESCRIPT_SCOPES
+_SCOPE_NODES_BY_LANGUAGE["tsx"] = _TYPESCRIPT_SCOPES
 
 _LANGUAGE_BY_SUFFIX = {
     ".py": "python",
@@ -70,10 +122,6 @@ def _language_for(path: str) -> str | None:
     return _LANGUAGE_BY_SUFFIX.get(Path(path).suffix.lower())
 
 
-def _is_scope(node: Node) -> bool:
-    return any(marker in node.type for marker in _SCOPE_MARKERS)
-
-
 def _covers(node: Node, line: int) -> bool:
     return node.start_point.row + 1 <= line <= node.end_point.row + 1
 
@@ -82,6 +130,9 @@ def _enclosing_blocks(file: SourceFile, anchor_lines: set[int]) -> list[ContextB
     language = _language_for(file.path)
     if language is None:
         return []
+    scope_nodes = _SCOPE_NODES_BY_LANGUAGE.get(language)
+    if scope_nodes is None:
+        return []
     parser = get_parser(cast("Any", language))
     source = file.content.encode("utf-8")
     tree = parser.parse(source)
@@ -89,9 +140,9 @@ def _enclosing_blocks(file: SourceFile, anchor_lines: set[int]) -> list[ContextB
     stack: list[Node] = [tree.root_node]
     while stack:
         node = stack.pop()
-        if _is_scope(node):
+        if node.is_named and node.type in scope_nodes:
             candidates.append(node)
-        stack.extend(node.children)
+        stack.extend(child for child in node.children if child.is_named)
     blocks: dict[tuple[int, int], ContextBlock] = {}
     for line in sorted(anchor_lines):
         covering = [node for node in candidates if _covers(node, line)]
@@ -140,6 +191,13 @@ def build_context(
             for anchor in snapshot.anchors
             if anchor.path == file.path and anchor.side == "new"
         }
+        if not anchor_lines:
+            # 纯删除 hunk 没有 new 侧锚点，用 hunk 在新文件中的起始行定位包围作用域
+            hunks = next(
+                (changed.hunks for changed in snapshot.changed_files if changed.path == file.path),
+                (),
+            )
+            anchor_lines = {hunk.new_start for hunk in hunks if hunk.new_start > 0}
         if not anchor_lines:
             continue
         for block in _enclosing_blocks(file, anchor_lines):
