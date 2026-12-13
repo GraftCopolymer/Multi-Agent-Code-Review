@@ -210,7 +210,7 @@ async def test_one_agent_timeout_keeps_other_results(tmp_path: Path) -> None:
 
 
 async def test_async_client_propagates_usage() -> None:
-    import httpx2
+    import httpx2  # openai SDK 内置使用改名后的 httpx2，注入 MockTransport 必须与其一致
     from openai import AsyncOpenAI
 
     from code_review.review.model import OpenAIModelClient

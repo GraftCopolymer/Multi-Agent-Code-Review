@@ -1,5 +1,6 @@
 # Operating system
 .DS_Store
+.idea/
 
 # Environment and secrets
 .env
