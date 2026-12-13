@@ -13,6 +13,7 @@ def _settings() -> Settings:
         llm_api_key=SecretStr("test-secret-key"),
         llm_base_url="https://models.test/v1",
         llm_model_name="test-model",
+        low_severity_green_limit=3,
     )
 
 

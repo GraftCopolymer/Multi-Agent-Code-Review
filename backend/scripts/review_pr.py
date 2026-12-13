@@ -5,8 +5,11 @@
         --pr https://github.com/owner/repo/pull/1 \
         --output runtime/exports/milestone-1.md
 
-可选：GITHUB_TOKEN 环境变量用于私有仓库或提升限额；
---database 指定 SQLite 文件路径（默认 runtime/sqlite/review.db）。
+说明：
+- 配置从 backend/.env 读取（见 .env-template）；GITHUB_TOKEN 环境变量可选，
+  用于私有仓库或提升限额。
+- 日志以 JSON 行写入 runtime/logs/backend.jsonl 并同步输出到终端。
+- --database 指定 SQLite 文件路径（默认 runtime/sqlite/review.db）。
 """
 
 import argparse
@@ -16,13 +19,20 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
+import structlog
 from alembic import command
 from alembic.config import Config
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from code_review.core.env import load_settings
-from code_review.ingestion.github import GitHubClient, parse_pr_url, snapshot_from_pr
+from code_review.core.logging import configure_logging
+from code_review.ingestion.github import (
+    GitHubClient,
+    GitHubClientError,
+    parse_pr_url,
+    snapshot_from_pr,
+)
 from code_review.persistence.results import ResultStore
 from code_review.persistence.tasks import TaskStore
 from code_review.reports.render import render_markdown
@@ -31,6 +41,8 @@ from code_review.review.engine import ReviewEngine
 from code_review.review.model import OpenAIModelClient
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+logger = structlog.get_logger()
 
 
 def _migrate(db_path: Path) -> None:
@@ -51,6 +63,7 @@ def _parse_args() -> argparse.Namespace:
 
 
 async def _run(args: argparse.Namespace) -> int:
+    configure_logging(log_file=Path("runtime/logs/backend.jsonl"))
     settings = load_settings()
     db_path = Path(args.database)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,28 +74,40 @@ async def _run(args: argparse.Namespace) -> int:
     tasks = TaskStore(sessionmaker)
     results = ResultStore(sessionmaker)
 
-    config = ReviewConfig(model=settings.llm_model_name)
-    ref = parse_pr_url(args.pr)
+    config = ReviewConfig(
+        model=settings.llm_model_name,
+        low_severity_green_limit=settings.low_severity_green_limit,
+    )
+    try:
+        ref = parse_pr_url(args.pr)
+    except ValueError as exc:
+        logger.error("invalid_pr_url", reason=str(exc))
+        return 1
+
     token = os.environ.get("GITHUB_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-
-    async with httpx.AsyncClient(headers=headers, timeout=30.0) as http:
-        client = GitHubClient(http)
-        pr = await client.fetch_pr(ref)
-        snapshot = await snapshot_from_pr(client, pr)
+    try:
+        async with httpx.AsyncClient(
+            headers=headers, timeout=30.0, follow_redirects=True
+        ) as http:
+            client = GitHubClient(http)
+            pr = await client.fetch_pr(ref)
+            snapshot = await snapshot_from_pr(client, pr)
+    except GitHubClientError as exc:
+        logger.error("github_fetch_failed", reason=str(exc))
+        return 1
 
     draft = ReviewDraft(
         requested_by=UUID(int=0),
         trigger="manual",
         source="github_pr",
-        target=ReviewTarget(
-            kind="pull_request", object_key=args.pr, version=pr.head_sha
-        ),
+        target=ReviewTarget(kind="pull_request", object_key=args.pr, version=pr.head_sha),
         config_snapshot=config.model_dump(mode="json"),
     )
     task = await tasks.create(draft)
     if not await tasks.transition(task.id, TaskState.QUEUED, TaskState.RUNNING):
-        raise RuntimeError("任务领取失败")
+        logger.error("task_claim_failed", label=f"task:{task.id}")
+        return 1
 
     model = OpenAIModelClient(
         AsyncOpenAI(
@@ -91,8 +116,17 @@ async def _run(args: argparse.Namespace) -> int:
         )
     )
     review_engine = ReviewEngine(model)
-    result = await review_engine.review(snapshot, config)
-    await results.save(task.id, result)
+    label = f"task:{task.id}"
+    try:
+        result = await review_engine.review(snapshot, config)
+        await results.save(task.id, result)
+    except Exception as exc:
+        reason = f"{type(exc).__name__}: {str(exc)[:300]}"
+        logger.error("review_failed", label=label, reason=reason)
+        await tasks.transition(task.id, TaskState.RUNNING, TaskState.FAILED)
+        return 1
+    finally:
+        await engine.dispose()
 
     task_after = await tasks.get(task.id)
     assert task_after is not None
@@ -106,7 +140,7 @@ async def _run(args: argparse.Namespace) -> int:
     print(f"state={result.state} conclusion={result.conclusion.verdict}")
     print(f"raw_findings={len(result.raw_findings)} final_findings={len(result.final_findings)}")
     print(f"report={output_path}")
-    return 0
+    return 0 if result.state != "failed" else 1
 
 
 def main() -> None:

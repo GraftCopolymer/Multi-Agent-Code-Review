@@ -1,0 +1,93 @@
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from code_review.reports.render import render_markdown
+from code_review.review.contracts import (
+    ArbitrationDecision,
+    Conclusion,
+    Coverage,
+    FinalFinding,
+    FindingLocation,
+    ReviewResult,
+    ReviewTarget,
+    ReviewTask,
+    TaskState,
+)
+
+
+def _task() -> ReviewTask:
+    return ReviewTask(
+        id=uuid.uuid4(),
+        project_id=None,
+        requested_by=uuid.uuid4(),
+        trigger="manual",
+        source="github_pr",
+        target=ReviewTarget(
+            kind="pull_request", object_key="https://github.com/o/r/pull/1", version="head456"
+        ),
+        config_snapshot={},
+        state=TaskState.COMPLETED,
+        started_at=datetime.now(UTC),
+        ended_at=datetime.now(UTC),
+    )
+
+
+def _result(**overrides: Any) -> ReviewResult:
+    base: dict[str, Any] = {
+        "state": "completed",
+        "version": "head456",
+        "coverage": Coverage(complete=True, attempted=(), succeeded=(), failed=()),
+        "conclusion": Conclusion(verdict="green", rationale="ok"),
+    }
+    base.update(overrides)
+    return ReviewResult(**base)
+
+
+def _finding(**overrides: Any) -> FinalFinding:
+    base: dict[str, Any] = {
+        "id": "final-1",
+        "location": FindingLocation(path="src/app.py", side="new", start_line=2, end_line=2),
+        "kind": "泄漏",
+        "description": "描述",
+        "severity": "high",
+        "suggestion": "建议",
+        "confidence": 0.8,
+        "source_ids": ("security-1",),
+        "decision_ids": (),
+    }
+    base.update(overrides)
+    return FinalFinding(**base)
+
+
+def test_old_side_location_is_marked() -> None:
+    finding = _finding(
+        location=FindingLocation(path="src/app.py", side="old", start_line=3, end_line=3)
+    )
+    report = render_markdown(_task(), _result(final_findings=(finding,)))
+    assert "`src/app.py:3` (old)" in report
+
+
+def test_arbitration_failures_are_rendered() -> None:
+    report = render_markdown(_task(), _result(arbitration_failures=("仲裁模型调用超时",)))
+    assert "仲裁失败记录" in report
+    assert "仲裁模型调用超时" in report
+
+
+def test_multiline_model_text_is_flattened() -> None:
+    finding = _finding(description="第一行\n## 伪造标题\n第二行", suggestion="第一行\n第二行")
+    report = render_markdown(_task(), _result(final_findings=(finding,)))
+    assert "第一行 ## 伪造标题 第二行" in report
+    assert all(not line.startswith("## 伪造标题") for line in report.splitlines())
+
+
+def test_arbitration_decision_is_rendered() -> None:
+    decision = ArbitrationDecision(
+        id="arb-1",
+        kind="dismissed",
+        source_ids=("security-2",),
+        rationale="误报\n与实际行为不符",
+    )
+    report = render_markdown(_task(), _result(arbitration=(decision,)))
+    assert "arb-1" in report
+    assert "误报 与实际行为不符" in report
