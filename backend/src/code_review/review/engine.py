@@ -1,0 +1,82 @@
+from typing import Literal
+
+from code_review.parsing.context import SourceSnapshot, build_context
+from code_review.prompting.templates import PromptLibrary
+from code_review.review.agents import run_agents
+from code_review.review.arbitration import arbitrate
+from code_review.review.contracts import (
+    AgentBatchResult,
+    Conclusion,
+    Coverage,
+    FinalFinding,
+    ReviewConfig,
+    ReviewResult,
+    Severity,
+)
+from code_review.review.model import ModelClient
+
+
+class ReviewEngine:
+    """产品与实验共用的评审入口：上下文构建 → 四类 Agent → 汇总仲裁 → 报告数据。"""
+
+    def __init__(self, model: ModelClient, *, prompts: PromptLibrary | None = None) -> None:
+        self._model = model
+        self._prompts = prompts
+
+    async def review(self, snapshot: SourceSnapshot, config: ReviewConfig) -> ReviewResult:
+        context = build_context(
+            snapshot,
+            use_tree_sitter=config.use_tree_sitter,
+            max_context_bytes=config.max_context_bytes,
+        )
+        batch = await run_agents(context, config, self._model, prompts=self._prompts)
+        outcome = await arbitrate(
+            batch.raw_findings, context, config, self._model, prompts=self._prompts
+        )
+        coverage = Coverage(
+            complete=not batch.failed,
+            attempted=batch.attempted,
+            succeeded=batch.succeeded,
+            failed=batch.failed,
+        )
+        conclusion = build_conclusion(
+            outcome.final_findings, coverage, config.low_severity_green_limit
+        )
+        return ReviewResult(
+            state=_result_state(batch),
+            version=snapshot.version,
+            raw_findings=batch.raw_findings,
+            arbitration=outcome.decisions,
+            arbitration_failures=outcome.failures,
+            final_findings=outcome.final_findings,
+            coverage=coverage,
+            conclusion=conclusion,
+            usage=batch.usage,
+            prompt_versions=batch.prompt_versions,
+        )
+
+
+def _result_state(batch: AgentBatchResult) -> Literal["completed", "partial", "failed"]:
+    if not batch.succeeded:
+        return "failed"
+    if batch.failed:
+        return "partial"
+    return "completed"
+
+
+def build_conclusion(
+    final_findings: tuple[FinalFinding, ...], coverage: Coverage, low_limit: int
+) -> Conclusion:
+    if any(finding.severity in (Severity.CRITICAL, Severity.HIGH) for finding in final_findings):
+        return Conclusion(verdict="red", rationale="存在 high 或 critical 问题，需要处理后才能合并")
+    if any(finding.severity is Severity.MEDIUM for finding in final_findings):
+        return Conclusion(verdict="yellow", rationale="存在 medium 问题，建议评估后处理")
+    low_count = sum(1 for finding in final_findings if finding.severity is Severity.LOW)
+    if not coverage.complete:
+        missing = ", ".join(failure.agent.value for failure in coverage.failed) or "未知"
+        reason = f"评审未完整覆盖（{missing} 失败），不给出 green 结论"
+        return Conclusion(verdict="yellow", rationale=reason)
+    if low_count > low_limit:
+        reason = f"low 问题数量 {low_count} 超过阈值 {low_limit}"
+        return Conclusion(verdict="yellow", rationale=reason)
+    return Conclusion(verdict="green", rationale="评审完整且未发现需要处理的问题")

@@ -8,6 +8,7 @@ from code_review.review.contracts import AgentRole, ReviewConfig
 
 def _write_prompts(directory: Path) -> None:
     (directory / "review_common.md").write_text("COMMON RULES v1", encoding="utf-8")
+    (directory / "arbitration.md").write_text("ARBITRATION RULES", encoding="utf-8")
     for role in AgentRole:
         (directory / f"{role.value}.md").write_text(f"ROLE:{role.value} scope", encoding="utf-8")
 

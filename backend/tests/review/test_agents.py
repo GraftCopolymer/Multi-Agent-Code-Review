@@ -87,6 +87,7 @@ class ScriptedModel:
 
 def _library(tmp_path: Path) -> PromptLibrary:
     (tmp_path / "review_common.md").write_text("COMMON RULES v1", encoding="utf-8")
+    (tmp_path / "arbitration.md").write_text("ARBITRATION RULES", encoding="utf-8")
     for role in AgentRole:
         (tmp_path / f"{role.value}.md").write_text(f"ROLE:{role.value} scope", encoding="utf-8")
     return PromptLibrary(tmp_path)

@@ -1,5 +1,4 @@
 import asyncio
-import json
 from typing import Any
 
 import structlog
@@ -19,6 +18,7 @@ from code_review.review.contracts import (
     Severity,
     TokenUsage,
 )
+from code_review.review.jsonio import extract_json_object
 from code_review.review.model import ModelClient, ModelRequest, ModelResult
 
 logger = structlog.get_logger()
@@ -40,7 +40,9 @@ async def run_agents(
     succeeded: list[AgentRole] = []
     failed: list[AgentRunFailure] = []
     usage = TokenUsage()
-    for role, findings, role_usage, failure in outcomes:
+    prompt_versions: dict[str, str] = {}
+    for role, findings, role_usage, failure, version in outcomes:
+        prompt_versions[role.value] = version
         usage = usage + role_usage
         if failure is not None:
             failed.append(AgentRunFailure(agent=role, reason=failure))
@@ -53,6 +55,7 @@ async def run_agents(
         succeeded=tuple(succeeded),
         failed=tuple(failed),
         usage=usage,
+        prompt_versions=prompt_versions,
     )
 
 
@@ -62,18 +65,19 @@ async def _run_one(
     config: ReviewConfig,
     model: ModelClient,
     library: PromptLibrary,
-) -> tuple[AgentRole, list[RawFinding], TokenUsage, str | None]:
+) -> tuple[AgentRole, list[RawFinding], TokenUsage, str | None, str]:
     prompt = library.render(role, context, config)
     request = ModelRequest(
         model=config.model, messages=prompt.messages, temperature=config.temperature
     )
+    timeout_reason = f"模型调用超过 {config.request_timeout_seconds}s 超时"
     try:
         async with asyncio.timeout(config.request_timeout_seconds):
             result: ModelResult = await model.complete(request)
     except TimeoutError:
-        return role, [], TokenUsage(), f"模型调用超过 {config.request_timeout_seconds}s 超时"
+        return role, [], TokenUsage(), timeout_reason, prompt.version
     except Exception as exc:
-        return role, [], TokenUsage(), f"模型调用失败: {type(exc).__name__}"
+        return role, [], TokenUsage(), f"模型调用失败: {type(exc).__name__}", prompt.version
     usage = TokenUsage(
         input_tokens=result.input_tokens or 0,
         output_tokens=result.output_tokens or 0,
@@ -81,13 +85,13 @@ async def _run_one(
     try:
         findings = _parse_findings(role, result.text, context)
     except ValueError as exc:
-        return role, [], usage, f"评审输出无法解析: {exc}"
-    return role, findings, usage, None
+        return role, [], usage, f"评审输出无法解析: {exc}", prompt.version
+    return role, findings, usage, None, prompt.version
 
 
 def _parse_findings(role: AgentRole, text: str, context: ReviewContext) -> list[RawFinding]:
-    payload = json.loads(_extract_json(text))
-    if not isinstance(payload, dict) or not isinstance(payload.get("findings"), list):
+    payload = extract_json_object(text)
+    if not isinstance(payload.get("findings"), list):
         raise ValueError("顶层必须是含 findings 数组的 JSON 对象")
     accepted = _accepted_lines(context)
     findings: list[RawFinding] = []
@@ -96,21 +100,6 @@ def _parse_findings(role: AgentRole, text: str, context: ReviewContext) -> list[
         if finding is not None:
             findings.append(finding)
     return findings
-
-
-def _extract_json(text: str) -> str:
-    cleaned = text.strip()
-    if cleaned.startswith("```"):
-        first_newline = cleaned.find("\n")
-        if first_newline != -1:
-            cleaned = cleaned[first_newline + 1 :]
-        if cleaned.rstrip().endswith("```"):
-            cleaned = cleaned.rstrip()[:-3]
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError("未找到 JSON 对象")
-    return cleaned[start : end + 1]
 
 
 def _accepted_lines(context: ReviewContext) -> dict[tuple[str, str], set[int]]:
@@ -167,9 +156,7 @@ def _validated_finding(
             confidence=float(item.get("confidence", 0.0)),
             trigger=str(item.get("trigger", "")),
             impact=str(item.get("impact", "")),
-            evidence=tuple(
-                EvidenceRef.model_validate(ref) for ref in item.get("evidence", [])
-            ),
+            evidence=tuple(EvidenceRef.model_validate(ref) for ref in item.get("evidence", [])),
         )
     except (ValidationError, TypeError, ValueError) as exc:
         logger.warning("finding_rejected", agent=role.value, index=index, reason=str(exc))

@@ -173,3 +173,58 @@ class AgentBatchResult(BaseModel):
     succeeded: tuple[AgentRole, ...] = ()
     failed: tuple[AgentRunFailure, ...] = ()
     usage: TokenUsage = TokenUsage()
+    prompt_versions: dict[str, str] = Field(default_factory=dict)
+
+
+class ArbitrationDecision(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    kind: Literal["merged", "conflict_resolved"]
+    source_ids: tuple[str, ...]
+    rationale: str
+
+
+class FinalFinding(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    location: FindingLocation
+    kind: str
+    description: str
+    severity: Severity
+    suggestion: str
+    confidence: float = Field(ge=0, le=1)
+    source_ids: tuple[str, ...]
+    decision_ids: tuple[str, ...]
+
+
+class Coverage(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    complete: bool
+    attempted: tuple[AgentRole, ...]
+    succeeded: tuple[AgentRole, ...]
+    failed: tuple[AgentRunFailure, ...]
+
+
+class Conclusion(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    verdict: Literal["red", "yellow", "green"]
+    rationale: str
+
+
+class ReviewResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    state: Literal["completed", "partial", "failed"]
+    version: str
+    raw_findings: tuple[RawFinding, ...] = ()
+    arbitration: tuple[ArbitrationDecision, ...] = ()
+    arbitration_failures: tuple[str, ...] = ()
+    final_findings: tuple[FinalFinding, ...] = ()
+    coverage: Coverage
+    conclusion: Conclusion
+    usage: TokenUsage = TokenUsage()
+    prompt_versions: dict[str, str] = Field(default_factory=dict)

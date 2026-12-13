@@ -1,9 +1,13 @@
 import re
 
 import httpx
+import structlog
 from pydantic import BaseModel, ConfigDict
 
-from code_review.ingestion.diff import ChangedFile, parse_diff
+from code_review.ingestion.diff import ChangedFile, line_anchors, parse_diff
+from code_review.parsing.context import SourceFile, SourceSnapshot
+
+logger = structlog.get_logger()
 
 _PR_URL = re.compile(r"^https?://github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)/?$", re.IGNORECASE)
 _DIFF_MEDIA = "application/vnd.github.diff"
@@ -114,3 +118,25 @@ class GitHubClient:
         if "json" in response.headers.get("content-type", ""):
             raise GitHubResponseError(f"文件内容响应不是原始文本: {file_path}")
         return response.text
+
+
+async def snapshot_from_pr(client: GitHubClient, pr: PrSnapshot) -> SourceSnapshot:
+    """把已固定的 PR 快照转换为评审快照；源文件内容按 head 提交尽力获取。"""
+    source_files: list[SourceFile] = []
+    for changed in pr.changed_files:
+        if changed.is_binary:
+            continue
+        try:
+            content = await client.fetch_file(pr.repository_id, changed.path, commit=pr.head_sha)
+        except GitHubClientError as exc:
+            logger.warning("source_file_unavailable", path=changed.path, reason=str(exc))
+            continue
+        source_files.append(SourceFile(path=changed.path, content=content))
+    return SourceSnapshot(
+        source="github_pr",
+        version=pr.head_sha,
+        raw_input=pr.diff,
+        anchors=tuple(line_anchors(pr.changed_files)),
+        changed_files=pr.changed_files,
+        source_files=tuple(source_files),
+    )
