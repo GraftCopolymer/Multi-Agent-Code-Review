@@ -4,6 +4,21 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 _HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_GIT_QUOTED_PAIR = re.compile(r'^diff --git "(a/.*?)" "(b/.*)"$')
+
+_FileStatus = Literal["added", "modified", "deleted", "renamed"]
+
+_ESCAPES = {
+    '"': b'"',
+    "\\": b"\\",
+    "t": b"\t",
+    "n": b"\n",
+    "r": b"\r",
+    "a": b"\a",
+    "b": b"\b",
+    "f": b"\f",
+    "v": b"\v",
+}
 
 
 class LineAnchor(BaseModel):
@@ -38,11 +53,43 @@ class ChangedFile(BaseModel):
 
     path: str
     old_path: str | None
+    status: _FileStatus
     is_binary: bool
     hunks: tuple[Hunk, ...]
 
 
-def _strip_marker(path: str) -> str | None:
+def _decode_quoted_path(body: str) -> str:
+    """解码 git 引号路径内的八进制字节转义与常见转义序列。"""
+    out = bytearray()
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "\\" and index + 1 < len(body):
+            nxt = body[index + 1]
+            if nxt in "01234567":
+                digits = ""
+                while (
+                    len(digits) < 3
+                    and index + 1 + len(digits) < len(body)
+                    and body[index + 1 + len(digits)] in "01234567"
+                ):
+                    digits += body[index + 1 + len(digits)]
+                out.append(int(digits, 8))
+                index += 1 + len(digits)
+                continue
+            if nxt in _ESCAPES:
+                out.extend(_ESCAPES[nxt])
+                index += 2
+                continue
+        out.extend(char.encode("utf-8"))
+        index += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _strip_path_marker(raw: str) -> str | None:
+    path = raw.strip()
+    if len(path) >= 2 and path.startswith('"') and path.endswith('"'):
+        path = _decode_quoted_path(path[1:-1])
     if path == "/dev/null":
         return None
     if path.startswith(("a/", "b/")):
@@ -50,41 +97,65 @@ def _strip_marker(path: str) -> str | None:
     return path
 
 
+def _header_path(raw: str) -> str | None:
+    # --- / +++ 行可能带 "\t<时间戳>" 后缀
+    return _strip_path_marker(raw.split("\t", 1)[0])
+
+
 def _binary_sides(line: str) -> tuple[str | None, str | None]:
     body = line.removeprefix("Binary files ").removesuffix(" differ")
     if " and " not in body:
         return None, None
     old, new = body.split(" and ", 1)
-    return _strip_marker(old), _strip_marker(new)
+    return _strip_path_marker(old), _strip_path_marker(new)
+
+
+def _git_header_paths(line: str) -> tuple[str | None, str | None]:
+    body = line[len("diff --git ") :]
+    if body.startswith('"'):
+        match = _GIT_QUOTED_PAIR.match(line)
+        if match is None:
+            return None, None
+        return _strip_path_marker(match.group(1)), _strip_path_marker(match.group(2))
+    marker = body.find(" b/")
+    if marker == -1:
+        return None, None
+    return _strip_path_marker(body[:marker]), _strip_path_marker(body[marker + 1 :])
 
 
 def _parse_hunk(lines: list[str], start: int, header: re.Match[str]) -> tuple[Hunk, int]:
     old_line = int(header.group(1))
     new_line = int(header.group(3))
+    old_remaining = int(header.group(2) or 1)
+    new_remaining = int(header.group(4) or 1)
     entries: list[DiffEntry] = []
     index = start + 1
-    while index < len(lines):
+    while index < len(lines) and (old_remaining > 0 or new_remaining > 0):
         line = lines[index]
-        if line.startswith("@@") or line.startswith("diff --git "):
-            break
-        if line.startswith("+"):
+        if line.startswith("\\"):
+            index += 1
+            continue
+        marker = line[:1]
+        if marker == "+" and new_remaining > 0:
             entries.append(
                 DiffEntry(kind="added", old_line=None, new_line=new_line, text=line[1:])
             )
             new_line += 1
-        elif line.startswith("-"):
+            new_remaining -= 1
+        elif marker == "-" and old_remaining > 0:
             entries.append(
                 DiffEntry(kind="removed", old_line=old_line, new_line=None, text=line[1:])
             )
             old_line += 1
-        elif line.startswith(" ") or line == "":
+            old_remaining -= 1
+        elif marker == " " or line == "":
             entries.append(
                 DiffEntry(kind="context", old_line=old_line, new_line=new_line, text=line[1:])
             )
             old_line += 1
             new_line += 1
-        elif line.startswith("\\"):
-            pass
+            old_remaining -= 1
+            new_remaining -= 1
         else:
             break
         index += 1
@@ -98,18 +169,27 @@ def _parse_hunk(lines: list[str], start: int, header: re.Match[str]) -> tuple[Hu
     return hunk, index
 
 
+def _status(old_side: str | None, new_side: str | None, path: str) -> _FileStatus:
+    if old_side is None:
+        return "added"
+    if new_side is None:
+        return "deleted"
+    if old_side != path:
+        return "renamed"
+    return "modified"
+
+
 def parse_diff(diff: str) -> list[ChangedFile]:
+    lines = [line[:-1] if line.endswith("\r") else line for line in diff.split("\n")]
     files: list[ChangedFile] = []
-    lines = diff.splitlines()
     index = 0
     while index < len(lines):
         line = lines[index]
         if not line.startswith("diff --git "):
             index += 1
             continue
+        old_side, new_side = _git_header_paths(line)
         index += 1
-        old_side: str | None = None
-        new_side: str | None = None
         is_binary = False
         hunks: list[Hunk] = []
         while index < len(lines) and not lines[index].startswith("diff --git "):
@@ -121,13 +201,17 @@ def parse_diff(diff: str) -> list[ChangedFile]:
                     hunks.append(hunk)
                     continue
             elif line.startswith("--- "):
-                old_side = _strip_marker(line[4:].strip())
+                old_side = _header_path(line[4:])
             elif line.startswith("+++ "):
-                new_side = _strip_marker(line[4:].strip())
+                new_side = _header_path(line[4:])
             elif line.startswith("rename from "):
                 old_side = line[len("rename from ") :]
             elif line.startswith("rename to "):
                 new_side = line[len("rename to ") :]
+            elif line.startswith("copy from "):
+                old_side = line[len("copy from ") :]
+            elif line.startswith("copy to "):
+                new_side = line[len("copy to ") :]
             elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
                 is_binary = True
                 if line.startswith("Binary files "):
@@ -139,7 +223,13 @@ def parse_diff(diff: str) -> list[ChangedFile]:
         renamed = old_side is not None and new_side is not None and old_side != path
         old_path = old_side if renamed else None
         files.append(
-            ChangedFile(path=path, old_path=old_path, is_binary=is_binary, hunks=tuple(hunks))
+            ChangedFile(
+                path=path,
+                old_path=old_path,
+                status=_status(old_side, new_side, path),
+                is_binary=is_binary,
+                hunks=tuple(hunks),
+            )
         )
     return files
 
