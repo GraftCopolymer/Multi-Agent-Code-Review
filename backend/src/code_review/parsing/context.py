@@ -173,8 +173,14 @@ def _file_block(file: SourceFile) -> ContextBlock:
 
 
 def build_context(
-    snapshot: SourceSnapshot, *, use_tree_sitter: bool, max_context_bytes: int
+    snapshot: SourceSnapshot,
+    *,
+    use_tree_sitter: bool,
+    max_context_bytes: int,
+    context_level: Literal["diff", "files"] = "files",
 ) -> ReviewContext:
+    if context_level == "diff":
+        return ReviewContext(raw_input=snapshot.raw_input, anchors=snapshot.anchors)
     remaining = max_context_bytes
     file_blocks: list[ContextBlock] = []
     related_blocks: list[ContextBlock] = []

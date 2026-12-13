@@ -28,6 +28,7 @@ class ReviewEngine:
             snapshot,
             use_tree_sitter=config.use_tree_sitter,
             max_context_bytes=config.max_context_bytes,
+            context_level=config.context_level,
         )
         batch = await run_agents(context, config, self._model, prompts=self._prompts)
         outcome = await arbitrate(

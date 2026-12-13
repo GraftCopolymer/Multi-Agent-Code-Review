@@ -195,6 +195,41 @@ def test_python_decorator_line_gets_block() -> None:
     assert 'return "hi"' in block.content
 
 
+def test_diff_context_level_skips_all_blocks() -> None:
+    snapshot = SourceSnapshot(
+        source="github_pr",
+        version="h",
+        raw_input="diff",
+        anchors=(LineAnchor(path="src/app.py", side="new", line=2),),
+        source_files=(SourceFile(path="src/app.py", content="def load():\n    return 1\n"),),
+    )
+
+    context = build_context(
+        snapshot, use_tree_sitter=True, max_context_bytes=10_000, context_level="diff"
+    )
+
+    assert context.file_blocks == ()
+    assert context.related_blocks == ()
+    assert context.raw_input == snapshot.raw_input
+    assert context.anchors == snapshot.anchors
+
+
+def test_files_context_level_keeps_blocks() -> None:
+    snapshot = SourceSnapshot(
+        source="github_pr",
+        version="h",
+        raw_input="diff",
+        anchors=(LineAnchor(path="src/app.py", side="new", line=2),),
+        source_files=(SourceFile(path="src/app.py", content="def load():\n    return 1\n"),),
+    )
+
+    context = build_context(
+        snapshot, use_tree_sitter=True, max_context_bytes=10_000, context_level="files"
+    )
+
+    assert [block.path for block in context.file_blocks] == ["src/app.py"]
+
+
 def test_deleted_only_hunk_uses_hunk_start_for_context() -> None:
     content, _ = _padded_python(["def keep(value):", "    return value + 1"])
     keep_start = next(

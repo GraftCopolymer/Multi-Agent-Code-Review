@@ -92,8 +92,14 @@ class FindingLocation(BaseModel):
 
     path: str
     side: Literal["old", "new"] = "new"
-    start_line: int
-    end_line: int
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _validate_range(self) -> "FindingLocation":
+        if self.start_line > self.end_line:
+            raise ValueError("start_line 不能大于 end_line")
+        return self
 
 
 class EvidenceRef(BaseModel):
@@ -101,8 +107,14 @@ class EvidenceRef(BaseModel):
 
     path: str
     side: Literal["old", "new"] = "new"
-    start_line: int
-    end_line: int
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _validate_range(self) -> "EvidenceRef":
+        if self.start_line > self.end_line:
+            raise ValueError("start_line 不能大于 end_line")
+        return self
 
 
 class RawFinding(BaseModel):
@@ -157,12 +169,20 @@ class ReviewConfig(BaseModel):
     focus: str | None = None
     prompt_overrides: dict[AgentRole, str] = Field(default_factory=dict)
     temperature: float = 0.0
+    seed: int | None = None
     use_tree_sitter: bool = True
     max_context_bytes: int = 24_000
     dedup_enabled: bool = True
     arbitration_enabled: bool = True
-    request_timeout_seconds: float = 120.0
+    arbitration_max_rounds: int = 3
+    request_timeout_seconds: float = 7_200.0
     low_severity_green_limit: int = 3
+
+    @model_validator(mode="after")
+    def _validate_enabled_agents(self) -> "ReviewConfig":
+        if not self.enabled_agents:
+            raise ValueError("至少启用一个评审 Agent")
+        return self
 
 
 class AgentBatchResult(BaseModel):
@@ -174,6 +194,7 @@ class AgentBatchResult(BaseModel):
     failed: tuple[AgentRunFailure, ...] = ()
     usage: TokenUsage = TokenUsage()
     prompt_versions: dict[str, str] = Field(default_factory=dict)
+    rejected_count: int = 0
 
 
 class ArbitrationDecision(BaseModel):

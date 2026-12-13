@@ -139,6 +139,58 @@ async def test_invalid_location_and_severity_are_rejected(tmp_path: Path) -> Non
     assert batch.failed == ()
 
 
+async def test_finding_validation_edge_cases(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    payload = json.dumps(
+        {
+            "findings": [
+                {**_finding("security", line=2, severity="High"), "description": "大写严重度"},
+                {**_finding("security", line=3), "description": ""},
+                {**_finding("security", line=4), "evidence": None},
+                {
+                    "location": {
+                        "path": "src/app.py",
+                        "side": "new",
+                        "start_line": 0,
+                        "end_line": 2,
+                    },
+                    "severity": "high",
+                    "kind": "demo",
+                    "description": "起始行为零",
+                    "suggestion": "s",
+                    "confidence": 0.5,
+                    "trigger": "t",
+                    "impact": "i",
+                },
+                {
+                    "location": {
+                        "path": "src/app.py",
+                        "side": "new",
+                        "start_line": 5,
+                        "end_line": 4,
+                    },
+                    "severity": "high",
+                    "kind": "demo",
+                    "description": "行号倒序",
+                    "suggestion": "s",
+                    "confidence": 0.5,
+                    "trigger": "t",
+                    "impact": "i",
+                },
+            ]
+        }
+    )
+    model = ScriptedModel({"security": payload})
+    config = ReviewConfig(model="test-model", enabled_agents=frozenset({AgentRole.SECURITY}))
+
+    batch = await run_agents(_context(), config, model, prompts=library)
+
+    assert [finding.id for finding in batch.raw_findings] == ["security-1", "security-2"]
+    assert batch.raw_findings[0].severity.value == "high"
+    assert batch.raw_findings[1].location.start_line == 4
+    assert batch.rejected_count == 3
+
+
 async def test_one_agent_timeout_keeps_other_results(tmp_path: Path) -> None:
     library = _library(tmp_path)
     responses = {
