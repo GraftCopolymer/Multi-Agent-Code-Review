@@ -5,13 +5,18 @@ import pytest
 
 from code_review.ingestion.diff import LineAnchor, line_anchors, parse_diff
 from code_review.ingestion.github import (
+    GitHubAuthError,
     GitHubClient,
     GitHubClientError,
     GitHubForbiddenError,
+    GitHubMovedError,
     GitHubNotFoundError,
+    GitHubRateLimitError,
+    GitHubResponseError,
     PullRequestRef,
     RevisionConflict,
     parse_pr_url,
+    snapshot_from_pr,
 )
 
 API_BASE = "https://api.github.test"
@@ -124,3 +129,162 @@ def test_renamed_file_preserves_old_and_new_anchors() -> None:
     anchors = line_anchors(files)
     assert LineAnchor(path="src/old_name.py", side="old", line=2) in anchors
     assert LineAnchor(path="src/new_name.py", side="new", line=2) in anchors
+
+
+async def test_moved_repo_is_classified() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(301, headers={"location": "https://api.github.test/repositories/1/pulls/1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(GitHubMovedError) as excinfo:
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
+
+    assert "/repos/octocat/demo/pulls/1347" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("extra_headers", "expected"),
+    [
+        ({"x-ratelimit-remaining": "0"}, GitHubRateLimitError),
+        ({"retry-after": "30"}, GitHubRateLimitError),
+        ({}, GitHubForbiddenError),
+    ],
+)
+async def test_forbidden_status_is_subclassified(
+    extra_headers: dict[str, str], expected: type[GitHubClientError]
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, headers=extra_headers)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(expected):
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
+
+
+async def test_rate_limited_429_is_classified() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(GitHubRateLimitError):
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
+
+
+async def test_auth_error_is_classified() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(GitHubAuthError):
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
+
+
+async def test_malformed_json_is_classified() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>oops</html>")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(GitHubResponseError):
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
+
+
+async def test_missing_commit_shas_are_rejected() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"number": 1347, "base": {}, "head": {}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(GitHubResponseError):
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
+
+
+async def test_fetch_file_encodes_special_paths() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, text="x = 1\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await GitHubClient(client, api_base=API_BASE).fetch_file(
+            "octocat/demo", "src/c#dir/a?b.py", commit="head456"
+        )
+
+    raw_path = captured[0].url.raw_path.decode()
+    assert raw_path == "/repos/octocat/demo/contents/src/c%23dir/a%3Fb.py?ref=head456"
+
+
+_SNAPSHOT_DIFF = (
+    "diff --git a/added.py b/added.py\n"
+    "new file mode 100644\n"
+    "--- /dev/null\n"
+    "+++ b/added.py\n"
+    "@@ -0,0 +1 @@\n"
+    "+X = 1\n"
+    "diff --git a/removed.py b/removed.py\n"
+    "deleted file mode 100644\n"
+    "--- a/removed.py\n"
+    "+++ /dev/null\n"
+    "@@ -1 +0,0 @@\n"
+    "-X = 1\n"
+    "diff --git a/img.png b/img.png\n"
+    "Binary files a/img.png and b/img.png differ\n"
+    "diff --git a/kept.py b/kept.py\n"
+    "--- a/kept.py\n"
+    "+++ b/kept.py\n"
+    "@@ -1 +1 @@\n"
+    "-A\n"
+    "+B\n"
+)
+
+
+async def test_snapshot_from_pr_skips_deleted_and_binary() -> None:
+    fetched: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/1347"):
+            return httpx.Response(200, json=PR_PAYLOAD)
+        if "/compare/" in request.url.path:
+            return httpx.Response(200, text=_SNAPSHOT_DIFF)
+        fetched.append(request.url.path)
+        if request.url.path.endswith("added.py"):
+            return httpx.Response(200, text="X = 1\n")
+        if request.url.path.endswith("kept.py"):
+            return httpx.Response(200, text="B\n")
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        github = GitHubClient(http, api_base=API_BASE)
+        pr = await github.fetch_pr(REF)
+        snapshot = await snapshot_from_pr(github, pr)
+
+    assert [file.path for file in snapshot.source_files] == ["added.py", "kept.py"]
+    assert snapshot.version == "head456"
+    assert not any("removed.py" in path or "img.png" in path for path in fetched)
+
+
+async def test_snapshot_from_pr_fetches_concurrently() -> None:
+    import asyncio
+    import time
+
+    diff = "".join(
+        f"diff --git a/f{i}.py b/f{i}.py\n--- a/f{i}.py\n+++ b/f{i}.py\n@@ -1 +1 @@\n-a\n+b\n"
+        for i in range(3)
+    )
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/1347"):
+            return httpx.Response(200, json=PR_PAYLOAD)
+        if "/compare/" in request.url.path:
+            return httpx.Response(200, text=diff)
+        await asyncio.sleep(0.2)
+        return httpx.Response(200, text="x\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        github = GitHubClient(http, api_base=API_BASE)
+        pr = await github.fetch_pr(REF)
+        start = time.monotonic()
+        snapshot = await snapshot_from_pr(github, pr)
+        elapsed = time.monotonic() - start
+
+    assert len(snapshot.source_files) == 3
+    assert elapsed < 0.5
