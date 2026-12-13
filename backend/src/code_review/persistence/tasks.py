@@ -1,0 +1,144 @@
+import uuid
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+from sqlalchemy import JSON, CursorResult, String, Uuid, case, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from code_review.persistence.db import UtcDateTime, utcnow
+from code_review.review.contracts import (
+    TERMINAL_STATES,
+    ReviewDraft,
+    ReviewTarget,
+    ReviewTask,
+    TaskState,
+)
+
+_ALLOWED_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
+    TaskState.QUEUED: frozenset({TaskState.RUNNING, TaskState.CANCELLED}),
+    TaskState.RUNNING: frozenset(
+        {TaskState.CANCELLING, TaskState.COMPLETED, TaskState.PARTIAL, TaskState.FAILED}
+    ),
+    TaskState.CANCELLING: frozenset({TaskState.CANCELLED, TaskState.FAILED}),
+}
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class ReviewTaskRecord(Base):
+    __tablename__ = "review_tasks"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(), primary_key=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    trigger: Mapped[str] = mapped_column(String(32), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_object_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    target_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    config_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
+
+def _to_record(task: ReviewTask) -> ReviewTaskRecord:
+    return ReviewTaskRecord(
+        id=task.id,
+        project_id=task.project_id,
+        requested_by=task.requested_by,
+        trigger=task.trigger,
+        source=task.source,
+        target_kind=task.target.kind,
+        target_object_key=task.target.object_key,
+        target_version=task.target.version,
+        config_snapshot=task.config_snapshot,
+        state=task.state.value,
+        started_at=task.started_at,
+        ended_at=task.ended_at,
+    )
+
+
+def _to_model(record: ReviewTaskRecord) -> ReviewTask:
+    return ReviewTask(
+        id=record.id,
+        project_id=record.project_id,
+        requested_by=record.requested_by,
+        trigger=record.trigger,
+        source=record.source,
+        target=ReviewTarget(
+            kind=record.target_kind,
+            object_key=record.target_object_key,
+            version=record.target_version,
+        ),
+        config_snapshot=record.config_snapshot,
+        state=TaskState(record.state),
+        started_at=record.started_at,
+        ended_at=record.ended_at,
+    )
+
+
+def apply_transition(
+    record_type: type[Base], task_id: UUID, expected: TaskState, next: TaskState
+) -> Any:
+    """构造带预期状态 CAS 的 UPDATE 语句，运行与终态时间在同一语句内写入。"""
+    values: dict[str, Any] = {"state": next.value}
+    if next is TaskState.RUNNING:
+        values["started_at"] = case(
+            (record_type.started_at.is_(None), utcnow()),  # type: ignore[attr-defined]
+            else_=record_type.started_at,  # type: ignore[attr-defined]
+        )
+    if next in TERMINAL_STATES:
+        values["ended_at"] = utcnow()
+    return (
+        update(record_type)
+        .where(record_type.id == task_id, record_type.state == expected.value)  # type: ignore[attr-defined]
+        .values(**values)
+    )
+
+
+class TaskStore:
+    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
+        self._sessionmaker = sessionmaker
+
+    async def create(self, draft: ReviewDraft) -> ReviewTask:
+        task = ReviewTask(
+            id=uuid.uuid4(),
+            project_id=draft.project_id,
+            requested_by=draft.requested_by,
+            trigger=draft.trigger,
+            source=draft.source,
+            target=draft.target,
+            config_snapshot=draft.config_snapshot,
+            state=TaskState.QUEUED,
+            started_at=None,
+            ended_at=None,
+        )
+        async with self._sessionmaker() as session:
+            session.add(_to_record(task))
+            await session.commit()
+        return task
+
+    async def get(self, task_id: UUID) -> ReviewTask | None:
+        async with self._sessionmaker() as session:
+            record = await session.get(ReviewTaskRecord, task_id)
+            if record is None:
+                return None
+            return _to_model(record)
+
+    async def transition(self, task_id: UUID, expected: TaskState, next: TaskState) -> bool:
+        if expected in TERMINAL_STATES:
+            return False
+        if next not in _ALLOWED_TRANSITIONS.get(expected, frozenset()):
+            return False
+        async with self._sessionmaker() as session:
+            result = cast(
+                CursorResult[Any],
+                await session.execute(apply_transition(ReviewTaskRecord, task_id, expected, next)),
+            )
+            await session.commit()
+            return result.rowcount == 1
