@@ -36,4 +36,4 @@ backend/
 
 `src/code_review/` 内按职责再分为 `api/`、`core/`、`review/`、`ingestion/`、`parsing/`、`persistence/`、`knowledge/`、`reports/` 和 `prompting/`。实验可复现的配置、代码、人工标注、测试样本和正式报告应纳入版本控制；原始数据集、运行输出、数据库、上传文件和日志不得纳入版本控制。
 
-依赖清单位于 `pyproject.toml`，锁文件为 `uv.lock`，虚拟环境为 `.venv/`。常用命令：`uv sync --all-groups`、`uv run pytest`、`uv run ruff check . && uv run mypy .`。后端 lint 由 Ruff 和 mypy 共同完成，分别检查语法/代码质量与静态类型。每次判定一个需求完成，或完成用户反馈的 Bug 修复、微调修改时，必须运行一次上述 lint 命令，确认没有类型或语法错误。数据库访问使用 SQLite 与 SQLAlchemy；向量规范检索使用 Qdrant；模型调用使用兼容 OpenAI API 的客户端。实现与实验时必须遵守上级 `../AGENT.md` 的代码、注释、测试和可复现性规则。
+依赖清单位于 `pyproject.toml`，锁文件为 `uv.lock`，虚拟环境为 `.venv/`。工程本身是可安装包（`uv sync` 时以 editable 方式装入 `.venv`，IDE 将解释器指向 `.venv` 即可解析 import）。常用命令：`uv sync --all-groups`、`uv run pytest`、`uv run ruff check . && uv run mypy .`。后端 lint 由 Ruff 和 mypy 共同完成，分别检查语法/代码质量与静态类型。每次判定一个需求完成，或完成用户反馈的 Bug 修复、微调修改时，必须运行一次上述 lint 命令，确认没有类型或语法错误。数据库访问使用 SQLite 与 SQLAlchemy；向量规范检索使用 Qdrant；模型调用使用兼容 OpenAI API 的客户端。实现与实验时必须遵守上级 `../AGENT.md` 的代码、注释、测试和可复现性规则。

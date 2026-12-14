@@ -1,7 +1,7 @@
 """第一个里程碑的验收入口：对指定 GitHub PR 运行一次完整评审链路。
 
 用法：
-    PYTHONPATH=src uv run python scripts/review_pr.py \
+    uv run python scripts/review_pr.py \
         --pr https://github.com/owner/repo/pull/1 \
         --output runtime/exports/milestone-1.md \
         [--context-level files|diff|repository]

@@ -6,11 +6,17 @@
 
 ## 本地命令
 
+工程本身已是可安装包（`uv sync` 时以 editable 方式装入 `.venv`），因此 `code_review.*` 的 import 在任何运行方式下都能解析，无需 `PYTHONPATH=src`。
+
 ```sh
 uv sync --frozen --all-groups
 uv run pytest -q
 uv run ruff check . && uv run mypy .
 ```
+
+## IDE（PyCharm）
+
+打开 `backend/` 目录后，将解释器设置为 `backend/.venv/bin/python`（Settings → Project → Python Interpreter）。项目以 editable 方式安装，import 会直接解析到 `backend/src/` 源文件；如个别提示仍未刷新，可执行 File → Invalidate Caches。也可以将 `src` 标记为 Sources Root（该配置仅存在于本机 `.idea/`，不进 Git）。
 
 ## 里程碑验收入口
 
@@ -18,7 +24,7 @@ uv run ruff check . && uv run mypy .
 2. 运行验收脚本（报告与数据库落在 `runtime/`，日志为 JSON 行，写入 `runtime/logs/backend.jsonl` 并同步输出到终端，包含每次模型调用的思维链、输出文本和仲裁工具调用的参数与结果）：
 
 ```sh
-PYTHONPATH=src uv run python scripts/review_pr.py \
+uv run python scripts/review_pr.py \
     --pr https://github.com/owner/repo/pull/1 \
     --output runtime/exports/milestone-1.md
 ```
