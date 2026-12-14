@@ -6,6 +6,7 @@ from tree_sitter import Node
 from tree_sitter_language_pack import get_parser
 
 from code_review.ingestion.diff import ChangedFile, LineAnchor
+from code_review.ingestion.repository import RepositoryCheckout
 
 _SCOPE_NODES_BY_LANGUAGE: dict[str, frozenset[str]] = {
     "python": frozenset({"function_definition", "class_definition", "decorated_definition"}),
@@ -97,6 +98,7 @@ class SourceSnapshot(BaseModel):
     anchors: tuple[LineAnchor, ...] = ()
     changed_files: tuple[ChangedFile, ...] = ()
     source_files: tuple[SourceFile, ...] = ()
+    repository: RepositoryCheckout | None = None
 
 
 class ContextBlock(BaseModel):
@@ -177,7 +179,7 @@ def build_context(
     *,
     use_tree_sitter: bool,
     max_context_bytes: int,
-    context_level: Literal["diff", "files"] = "files",
+    context_level: Literal["diff", "files", "repository"] = "files",
 ) -> ReviewContext:
     if context_level == "diff":
         return ReviewContext(raw_input=snapshot.raw_input, anchors=snapshot.anchors)

@@ -32,7 +32,12 @@ class ReviewEngine:
         )
         batch = await run_agents(context, config, self._model, prompts=self._prompts)
         outcome = await arbitrate(
-            batch.raw_findings, context, config, self._model, prompts=self._prompts
+            batch.raw_findings,
+            context,
+            config,
+            self._model,
+            prompts=self._prompts,
+            repository=snapshot.repository,
         )
         coverage = Coverage(
             complete=not batch.failed,

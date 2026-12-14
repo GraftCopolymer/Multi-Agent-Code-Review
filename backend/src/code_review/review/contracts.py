@@ -183,7 +183,7 @@ class ReviewConfig(BaseModel):
 
     model: str
     enabled_agents: frozenset[AgentRole] = frozenset(AgentRole)
-    context_level: Literal["diff", "files"] = "files"
+    context_level: Literal["diff", "files", "repository"] = "files"
     focus: str | None = None
     prompt_overrides: dict[AgentRole, str] = Field(default_factory=dict)
     temperature: float = 0.0

@@ -1,10 +1,12 @@
 import asyncio
 import json
-from typing import Literal
+from collections.abc import Callable, Coroutine
+from typing import Any, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from code_review.ingestion.repository import RepositoryCheckout
 from code_review.parsing.context import ReviewContext
 from code_review.prompting.templates import PromptLibrary
 from code_review.review.contracts import (
@@ -20,6 +22,13 @@ from code_review.review.contracts import (
     ToolSpec,
 )
 from code_review.review.model import ModelClient, ModelRequest, ModelResult
+from code_review.review.tools import (
+    ReadLinesInput,
+    RepositoryTools,
+    SearchTextInput,
+    SymbolTextInput,
+    repository_tool_specs,
+)
 
 logger = structlog.get_logger()
 
@@ -107,16 +116,22 @@ async def arbitrate(
     model: ModelClient,
     *,
     prompts: PromptLibrary | None = None,
+    repository: RepositoryCheckout | None = None,
 ) -> ArbitrationOutcome:
     if len(raw_findings) < 2 or (not config.dedup_enabled and not config.arbitration_enabled):
         return _finalize(raw_findings, _State(), TokenUsage(), None)
     library = prompts if prompts is not None else PromptLibrary()
     prompt = library.render_arbitration(context, raw_findings, config)
     state = _State()
+    repo_tools = RepositoryTools(repository) if repository is not None else None
     spec = _tool_spec(config)
+    tools: tuple[ToolSpec, ...] = (spec,) + (
+        repository_tool_specs() if repo_tools is not None else ()
+    )
     messages: list[ChatMessage] = list(prompt.messages)
     usage = TokenUsage()
     timeout_reason = f"仲裁模型调用超过 {config.request_timeout_seconds}s 超时"
+    findings_by_id = {finding.id: finding for finding in raw_findings}
     for round_index in range(1, config.arbitration_max_rounds + 1):
         request = ModelRequest(
             model=config.model,
@@ -124,7 +139,7 @@ async def arbitrate(
             temperature=config.temperature,
             seed=config.seed,
             label=f"{_LABEL}:round-{round_index}",
-            tools=(spec,),
+            tools=tools,
         )
         try:
             async with asyncio.timeout(config.request_timeout_seconds):
@@ -146,14 +161,24 @@ async def arbitrate(
             ChatMessage(role="assistant", content=result.text, tool_calls=result.tool_calls)
         )
         for call in result.tool_calls:
-            messages.append(_execute_tool_call(call, raw_findings, state, config))
+            messages.append(
+                await _execute_tool_call(call, findings_by_id, state, config, repo_tools)
+            )
     return _finalize(raw_findings, state, usage, prompt.version)
 
 
-def _execute_tool_call(
-    call: ToolCall, raw_findings: tuple[RawFinding, ...], state: _State, config: ReviewConfig
+async def _execute_tool_call(
+    call: ToolCall,
+    findings_by_id: dict[str, RawFinding],
+    state: _State,
+    config: ReviewConfig,
+    repo_tools: RepositoryTools | None,
 ) -> ChatMessage:
     logger.info("tool_call", label=_LABEL, tool=call.name, arguments=call.arguments)
+    if repo_tools is not None and call.name in _REPO_TOOL_HANDLERS:
+        message = await _REPO_TOOL_HANDLERS[call.name](call, repo_tools)
+        logger.info("tool_result", label=_LABEL, tool=call.name, result=message.content)
+        return message
     if call.name != _TOOL_NAME:
         state.failures.append(f"未知工具: {call.name}")
         result = f"未知工具: {call.name}"
@@ -166,7 +191,6 @@ def _execute_tool_call(
         state.failures.append(reason)
         logger.info("tool_result", label=_LABEL, tool=call.name, result=reason)
         return ChatMessage(role="tool", content=reason, tool_call_id=call.id)
-    findings_by_id = {finding.id: finding for finding in raw_findings}
     feedback = [
         _apply_decision(decision, index, findings_by_id, state, config)
         for index, decision in enumerate(payload.decisions)
@@ -174,6 +198,51 @@ def _execute_tool_call(
     result = json.dumps({"results": feedback}, ensure_ascii=False)
     logger.info("tool_result", label=_LABEL, tool=call.name, result=result)
     return ChatMessage(role="tool", content=result, tool_call_id=call.id)
+
+
+async def _run_search_text(call: ToolCall, tools: RepositoryTools) -> ChatMessage:
+    try:
+        payload = SearchTextInput.model_validate_json(call.arguments)
+        hits = await tools.search_text(payload.query, glob=payload.glob)
+    except (ValidationError, ValueError) as exc:
+        return _tool_error(call, f"search_text 失败: {exc}")
+    content = json.dumps({"hits": [hit.model_dump() for hit in hits]}, ensure_ascii=False)
+    return ChatMessage(role="tool", content=content, tool_call_id=call.id)
+
+
+async def _run_locate_symbol(call: ToolCall, tools: RepositoryTools) -> ChatMessage:
+    try:
+        payload = SymbolTextInput.model_validate_json(call.arguments)
+        hits = await tools.locate_symbol(payload.name)
+    except (ValidationError, ValueError) as exc:
+        return _tool_error(call, f"locate_symbol 失败: {exc}")
+    content = json.dumps({"hits": [hit.model_dump() for hit in hits]}, ensure_ascii=False)
+    return ChatMessage(role="tool", content=content, tool_call_id=call.id)
+
+
+async def _run_read_lines(call: ToolCall, tools: RepositoryTools) -> ChatMessage:
+    try:
+        payload = ReadLinesInput.model_validate_json(call.arguments)
+        slice = await tools.read_lines(payload.path, payload.start_line, payload.end_line)
+    except (ValidationError, ValueError) as exc:
+        return _tool_error(call, f"read_lines 失败: {exc}")
+    content = json.dumps({"slice": slice.model_dump()}, ensure_ascii=False)
+    return ChatMessage(role="tool", content=content, tool_call_id=call.id)
+
+
+def _tool_error(call: ToolCall, reason: str) -> ChatMessage:
+    logger.info("tool_result", label=_LABEL, tool=call.name, result=reason)
+    return ChatMessage(role="tool", content=reason, tool_call_id=call.id)
+
+
+_REPO_TOOL_HANDLERS: dict[
+    str,
+    Callable[[ToolCall, RepositoryTools], Coroutine[Any, Any, ChatMessage]],
+] = {
+    "search_text": _run_search_text,
+    "locate_symbol": _run_locate_symbol,
+    "read_lines": _run_read_lines,
+}
 
 
 def _apply_decision(
@@ -212,7 +281,9 @@ def _apply_decision(
         return reject("冲突仲裁已关闭，不能 resolve")
     decision_id = f"arb-{len(state.decisions) + 1}"
     if decision.action == "merge":
-        kind: Literal["merged", "conflict_resolved", "dismissed", "kept", "needs_review"] = "merged"
+        kind: Literal[
+            "merged", "conflict_resolved", "dismissed", "kept", "needs_review"
+        ] = "merged"
         sources = [findings_by_id[sid] for sid in source_ids]
         top = min(sources, key=lambda finding: SEVERITY_RANK[finding.severity])
         state.merged.append(

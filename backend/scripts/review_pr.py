@@ -3,12 +3,14 @@
 用法：
     PYTHONPATH=src uv run python scripts/review_pr.py \
         --pr https://github.com/owner/repo/pull/1 \
-        --output runtime/exports/milestone-1.md
+        --output runtime/exports/milestone-1.md \
+        [--context-level files|diff|repository]
 
 说明：
 - 配置从 backend/.env 读取（见 .env-template）；GITHUB_TOKEN 环境变量可选，
-  用于私有仓库或提升限额。
-- 日志以 JSON 行写入 runtime/logs/backend.jsonl 并同步输出到终端。
+  用于私有仓库、提升限额以及 repository 级别的仓库检出。
+- 日志以 JSON 行写入 runtime/logs/backend.jsonl 并同步输出到终端，包含每次
+  模型调用的思维链、输出文本和工具调用的参数与结果。
 - --database 指定 SQLite 文件路径（默认 runtime/sqlite/review.db）。
 """
 
@@ -32,6 +34,11 @@ from code_review.ingestion.github import (
     GitHubClientError,
     parse_pr_url,
     snapshot_from_pr,
+)
+from code_review.ingestion.repository import (
+    RepositoryCheckout,
+    cleanup_repository,
+    prepare_repository,
 )
 from code_review.persistence.results import ResultStore
 from code_review.persistence.tasks import TaskStore
@@ -57,6 +64,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--pr", required=True, help="GitHub PR 链接")
     parser.add_argument("--output", required=True, help="Markdown 报告输出路径")
     parser.add_argument(
+        "--context-level",
+        choices=["diff", "files", "repository"],
+        default="files",
+        help="上下文等级：repository 会检出仓库并给仲裁 Agent 提供浏览工具",
+    )
+    parser.add_argument(
         "--database", default="runtime/sqlite/review.db", help="SQLite 数据库路径"
     )
     return parser.parse_args()
@@ -76,6 +89,7 @@ async def _run(args: argparse.Namespace) -> int:
 
     config = ReviewConfig(
         model=settings.llm_model_name,
+        context_level=args.context_level,
         low_severity_green_limit=settings.low_severity_green_limit,
     )
     try:
@@ -93,8 +107,8 @@ async def _run(args: argparse.Namespace) -> int:
             client = GitHubClient(http)
             pr = await client.fetch_pr(ref)
             snapshot = await snapshot_from_pr(client, pr)
-    except GitHubClientError as exc:
-        logger.error("github_fetch_failed", reason=str(exc))
+    except (GitHubClientError, httpx.HTTPError) as exc:
+        logger.error("github_fetch_failed", reason=f"{type(exc).__name__}: {str(exc)[:200]}")
         return 1
 
     draft = ReviewDraft(
@@ -117,7 +131,17 @@ async def _run(args: argparse.Namespace) -> int:
     )
     review_engine = ReviewEngine(model)
     label = f"task:{task.id}"
+    checkout: RepositoryCheckout | None = None
     try:
+        if config.context_level == "repository":
+            checkout = await prepare_repository(
+                f"https://github.com/{pr.repository_id}.git",
+                commit=pr.head_sha,
+                fetch_ref=f"refs/pull/{pr.number}/head",
+                workspace=Path("runtime/repos") / str(task.id),
+                token=token,
+            )
+            snapshot = snapshot.model_copy(update={"repository": checkout})
         result = await review_engine.review(snapshot, config)
         await results.save(task.id, result)
     except Exception as exc:
@@ -126,6 +150,8 @@ async def _run(args: argparse.Namespace) -> int:
         await tasks.transition(task.id, TaskState.RUNNING, TaskState.FAILED)
         return 1
     finally:
+        if checkout is not None:
+            cleanup_repository(checkout)
         await engine.dispose()
 
     task_after = await tasks.get(task.id)

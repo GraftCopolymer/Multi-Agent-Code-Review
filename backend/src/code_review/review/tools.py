@@ -1,0 +1,177 @@
+import re
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from code_review.ingestion.repository import RepositoryCheckout
+from code_review.review.contracts import ToolSpec
+
+_MAX_FILE_BYTES = 1_000_000
+_PREVIEW_CHARS = 200
+
+
+class ToolPolicy(BaseModel):
+    max_results: int = 20
+    max_bytes: int = 4_000
+
+
+class ToolHit(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    line: int
+    preview: str
+
+
+class FileSlice(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    start_line: int
+    lines: tuple[str, ...]
+    truncated: bool
+
+
+class SearchTextInput(BaseModel):
+    query: str = Field(min_length=1)
+    glob: str | None = None
+
+
+class SymbolTextInput(BaseModel):
+    name: str = Field(min_length=1)
+
+
+class ReadLinesInput(BaseModel):
+    path: str
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+
+
+def _resolve(checkout: RepositoryCheckout, relative: str) -> Path:
+    candidate = Path(relative)
+    if candidate.is_absolute():
+        raise ValueError(f"路径必须是仓库内的相对路径: {relative}")
+    root = checkout.root.resolve()
+    resolved = (root / candidate).resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(f"路径越出仓库范围: {relative}")
+    git_dir = root / ".git"
+    if resolved == git_dir or git_dir in resolved.parents:
+        raise ValueError("不能访问 .git 目录")
+    return resolved
+
+
+def _text_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or ".git" in path.parts:
+            continue
+        if path.stat().st_size > _MAX_FILE_BYTES:
+            continue
+        if b"\x00" in path.read_bytes():
+            continue
+        files.append(path)
+    return files
+
+
+_DEFAULT_POLICY = ToolPolicy()
+
+
+class RepositoryTools:
+    """限定在单次评审检出版本内的只读浏览工具：文本搜索、符号定位、按行读取。"""
+
+    def __init__(
+        self, checkout: RepositoryCheckout, *, policy: ToolPolicy = _DEFAULT_POLICY
+    ) -> None:
+        self.checkout = checkout
+        self.policy = policy
+
+    async def search_text(self, query: str, *, glob: str | None = None) -> list[ToolHit]:
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
+        root = self.checkout.root
+        hits: list[ToolHit] = []
+        for path in _text_files(root):
+            relative = path.relative_to(root).as_posix()
+            if glob is not None and not Path(relative).match(glob):
+                continue
+            for number, line in enumerate(
+                path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+            ):
+                if pattern.search(line):
+                    hits.append(
+                        ToolHit(
+                            path=relative,
+                            line=number,
+                            preview=line.strip()[:_PREVIEW_CHARS],
+                        )
+                    )
+                    if len(hits) >= self.policy.max_results:
+                        return hits
+        return hits
+
+    async def locate_symbol(self, name: str) -> list[ToolHit]:
+        pattern = re.compile(rf"\b{re.escape(name)}\b")
+        root = self.checkout.root
+        hits: list[ToolHit] = []
+        for path in _text_files(root):
+            relative = path.relative_to(root).as_posix()
+            for number, line in enumerate(
+                path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+            ):
+                if pattern.search(line):
+                    hits.append(
+                        ToolHit(
+                            path=relative,
+                            line=number,
+                            preview=line.strip()[:_PREVIEW_CHARS],
+                        )
+                    )
+                    if len(hits) >= self.policy.max_results:
+                        return hits
+        return hits
+
+    async def read_lines(self, path: str, start: int, end: int) -> FileSlice:
+        resolved = _resolve(self.checkout, path)
+        all_lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+        start_line = max(start, 1)
+        end_line = min(end, len(all_lines))
+        selected: list[str] = []
+        used = 0
+        truncated = False
+        for number in range(start_line, end_line + 1):
+            line = all_lines[number - 1]
+            size = len(line.encode("utf-8")) + 1
+            if used + size > self.policy.max_bytes:
+                truncated = True
+                break
+            selected.append(line)
+            used += size
+        return FileSlice(
+            path=path,
+            start_line=start_line,
+            lines=tuple(selected),
+            truncated=truncated or end_line < end,
+        )
+
+
+def repository_tool_specs() -> tuple[ToolSpec, ToolSpec, ToolSpec]:
+    """三个仓库浏览工具的模型侧定义，供工具调用循环注册。"""
+    search = ToolSpec(
+        name="search_text",
+        description=(
+            "在本次评审检出的仓库版本中做大小写不敏感的文本搜索，"
+            "返回命中的文件、行号与行内容摘要。可用 glob 限定文件名（如 *.py）。"
+        ),
+        parameters=SearchTextInput.model_json_schema(),
+    )
+    locate = ToolSpec(
+        name="locate_symbol",
+        description="按词边界定位符号在仓库中的出现位置（定义与引用），返回文件、行号与摘要。",
+        parameters=SymbolTextInput.model_json_schema(),
+    )
+    read = ToolSpec(
+        name="read_lines",
+        description="按行号区间读取仓库中指定文件的内容，返回带行号起点的行列表。",
+        parameters=ReadLinesInput.model_json_schema(),
+    )
+    return (search, locate, read)

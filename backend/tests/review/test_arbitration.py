@@ -253,9 +253,7 @@ async def test_unknown_tool_and_bad_arguments_are_call_failures(tmp_path: Path) 
     config = ReviewConfig(model="test-model")
 
     with capture_logs() as logs:
-        outcome = await arbitrate(
-            findings, _context(), config, model, prompts=_library(tmp_path)
-        )
+        outcome = await arbitrate(findings, _context(), config, model, prompts=_library(tmp_path))
 
     assert any("未知工具" in failure for failure in outcome.failures)
     assert any("工具参数不合法" in failure for failure in outcome.failures)
@@ -441,6 +439,72 @@ async def test_findings_grouped_by_file_and_severity(tmp_path: Path) -> None:
     assert user.index("b-2", b_group) < user.index("b-1", b_group)
     assert "位置(new)" in user
     assert "证据:" in user
+
+
+async def test_repository_tools_available_when_provided(tmp_path: Path) -> None:
+    from code_review.ingestion.repository import RepositoryCheckout
+
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "app.py").write_text(
+        "def load():\n    return open('x').read()\n", encoding="utf-8"
+    )
+    checkout = RepositoryCheckout(root=root, commit="head456")
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    steps = [
+        ModelResult(
+            text="",
+            tool_calls=(
+                ToolCall(
+                    id="call-search",
+                    name="search_text",
+                    arguments=json.dumps({"query": "open"}),
+                ),
+            ),
+        ),
+        _step(
+            {
+                "source_ids": ["security-1", "logic_boundary-1"],
+                "action": "merge",
+                "rationale": "查证代码后确认同一根因",
+            }
+        ),
+        ModelResult(text="仲裁完成"),
+    ]
+    model = ScriptedModel(steps)
+    config = ReviewConfig(model="test-model", context_level="repository")
+
+    outcome = await arbitrate(
+        findings,
+        _context(),
+        config,
+        model,
+        prompts=_library(tmp_path),
+        repository=checkout,
+    )
+
+    tool_names = [tool.name for tool in model.requests[0].tools]
+    assert {"submit_arbitration", "search_text", "locate_symbol", "read_lines"} == set(tool_names)
+    tool_messages = [message for message in model.requests[1].messages if message.role == "tool"]
+    assert any("src/app.py" in message.content for message in tool_messages)
+    assert outcome.decisions[0].kind == "merged"
+
+
+async def test_repository_tools_absent_without_checkout(tmp_path: Path) -> None:
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    model = ScriptedModel([])
+
+    await arbitrate(
+        findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
+    )
+
+    assert [tool.name for tool in model.requests[0].tools] == ["submit_arbitration"]
 
 
 def test_conclusion_order_and_partial_coverage() -> None:
