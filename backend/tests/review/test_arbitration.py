@@ -277,6 +277,72 @@ async def test_truncated_final_output_is_recorded_as_failure(tmp_path: Path) -> 
     assert len(model.requests) == 1
 
 
+async def test_round_exhaustion_triggers_submit_only_wrap_up(tmp_path: Path) -> None:
+    from code_review.ingestion.repository import RepositoryCheckout
+
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    checkout = RepositoryCheckout(root=root, commit="head456")
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    browse = ModelResult(
+        text="",
+        tool_calls=(
+            ToolCall(id="call-browse", name="search_text", arguments='{"query": "VALUE"}'),
+        ),
+    )
+    submit = _step(
+        {
+            "source_ids": ["security-1", "logic_boundary-1"],
+            "action": "merge",
+            "rationale": "同一根因",
+        }
+    )
+    steps = [browse, browse.model_copy(), submit]
+    model = ScriptedModel(steps)
+    config = ReviewConfig(model="test-model", arbitration_max_rounds=2, context_level="repository")
+
+    outcome = await arbitrate(
+        findings,
+        _context(),
+        config,
+        model,
+        prompts=_library(tmp_path),
+        repository=checkout,
+    )
+
+    assert len(model.requests) == 3
+    wrap_up = model.requests[2]
+    assert [tool.name for tool in wrap_up.tools] == ["submit_arbitration"]
+    assert "轮数已用尽" in wrap_up.messages[-1].content
+    assert outcome.decisions[0].kind == "merged"
+    assert outcome.failures == ()
+
+
+async def test_wrap_up_without_submission_is_recorded_as_failure(tmp_path: Path) -> None:
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    ghost = _step({"source_ids": ["ghost-1"], "action": "dismiss", "rationale": "bad"})
+    steps = [ghost, ghost.model_copy(), ModelResult(text="无法裁决")]
+    model = ScriptedModel(steps)
+    config = ReviewConfig(model="test-model", arbitration_max_rounds=2)
+
+    outcome = await arbitrate(
+        findings, _context(), config, model, prompts=_library(tmp_path)
+    )
+
+    assert len(model.requests) == 3
+    assert [tool.name for tool in model.requests[2].tools] == ["submit_arbitration"]
+    assert outcome.decisions == ()
+    assert any("未提交任何裁决" in failure for failure in outcome.failures)
+    assert len(outcome.final_findings) == 2
+
+
 async def test_review_config_requires_positive_rounds() -> None:
     with pytest.raises(ValidationError):
         ReviewConfig(model="test-model", arbitration_max_rounds=0)

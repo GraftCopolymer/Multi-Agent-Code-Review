@@ -141,7 +141,8 @@ async def arbitrate(
     prompt = library.render_arbitration(context, raw_findings, config)
     state = _State()
     findings_by_id = {finding.id: finding for finding in raw_findings}
-    tools: list[Tool] = [SubmitArbitrationTool(config, findings_by_id, state)]
+    submit_tool = SubmitArbitrationTool(config, findings_by_id, state)
+    tools: list[Tool] = [submit_tool]
     if repository is not None:
         tools.extend(repository_tools(repository))
     registry = ToolRegistry(tools, label=_LABEL)
@@ -182,7 +183,58 @@ async def arbitrate(
             if not registry.knows(call.name):
                 state.failures.append(f"未知工具: {call.name}")
             messages.append(await registry.dispatch(call))
+    else:
+        # 轮数耗尽且模型仍在查证：去掉浏览工具再要一轮，只保留裁决提交通道
+        if not state.decisions:
+            usage = usage + await _force_final_submission(
+                model, messages, submit_tool, config, state
+            )
     return _finalize(raw_findings, state, usage, prompt.version)
+
+
+async def _force_final_submission(
+    model: ModelClient,
+    messages: list[ChatMessage],
+    submit_tool: SubmitArbitrationTool,
+    config: ReviewConfig,
+    state: _State,
+) -> TokenUsage:
+    submit_registry = ToolRegistry((submit_tool,), label=_LABEL)
+    instruction = ChatMessage(
+        role="user",
+        content=(
+            "查证轮数已用尽。请立即调用 submit_arbitration 提交当前证据下能得出的裁决；"
+            "证据不足的意见用 needs_review 保留待复核，不要再请求更多材料。"
+        ),
+    )
+    request = ModelRequest(
+        model=config.model,
+        messages=(*messages, instruction),
+        temperature=config.temperature,
+        seed=config.seed,
+        label=f"{_LABEL}:wrap-up",
+        tools=submit_registry.specs(),
+    )
+    try:
+        async with asyncio.timeout(config.request_timeout_seconds):
+            result: ModelResult = await model.complete(request)
+    except TimeoutError:
+        state.failures.append(f"仲裁收尾调用超过 {config.request_timeout_seconds}s 超时")
+        return TokenUsage()
+    except Exception as exc:
+        reason = f"仲裁收尾调用失败: {type(exc).__name__}: {str(exc)[:200]}"
+        logger.warning("arbitration_wrap_up_failed", label=request.label, reason=reason)
+        state.failures.append(reason)
+        return TokenUsage()
+    for call in result.tool_calls:
+        if not submit_registry.knows(call.name):
+            state.failures.append(f"未知工具: {call.name}")
+        await submit_registry.dispatch(call)
+    if not state.decisions:
+        state.failures.append("仲裁轮数耗尽，收尾调用未提交任何裁决")
+    return TokenUsage(
+        input_tokens=result.input_tokens or 0, output_tokens=result.output_tokens or 0
+    )
 
 
 def _apply_decision(
