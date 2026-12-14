@@ -99,6 +99,8 @@ class SourceSnapshot(BaseModel):
     changed_files: tuple[ChangedFile, ...] = ()
     source_files: tuple[SourceFile, ...] = ()
     repository: RepositoryCheckout | None = None
+    merge_base_sha: str | None = None
+    declared_changed_files: int | None = None
 
 
 class ContextBlock(BaseModel):

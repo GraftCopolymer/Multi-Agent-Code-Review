@@ -1,6 +1,6 @@
 # 设计：基于本地检出的 PR diff 获取方案
 
-> 状态：设计稿，未实现。对应问题：compare 接口 300 文件截断、大 diff 5xx、REST 限额与逐文件拉取；同时是任务 10 仓库浏览工具的完整数据源。
+> 状态：已实现（2026-12-14）。PR 评审的 diff 与源文件均来自本地无 blob 检出：GitHub API 只取 PR 元数据与 merge base，`snapshot_from_pr` 直接读检出工作树。覆盖校验在 `Coverage.input_complete` 中体现并在报告中展示。对应问题：compare 接口 300 文件截断、大 diff 5xx、REST 限额与逐文件拉取；同时是任务 10 仓库浏览工具的完整数据源。
 
 ## 背景与动机
 
@@ -65,7 +65,7 @@ git diff --no-color --find-renames "$merge_base" "$head_sha"
 - **与 GitHub 渲染的一致性**：上下文行数（默认 3 行）、rename 检测、二进制文件标记、`\ No newline` 语义均一致；本地 diff 无 GitHub 侧截断。
 - **超大仓库**：无 blob 克隆只拉元数据，巨型仓库（如 cpython）首拉也可控；blob 按需下载发生在 checkout 与 diff 时。
 
-## 对现有代码的影响面
+## 对现有代码的影响面（已实现）
 
 | 模块 | 变化 |
 | --- | --- |
@@ -75,9 +75,11 @@ git diff --no-color --find-renames "$merge_base" "$head_sha"
 | `review/tools.py` | 数据源从"变更文件快照"变为完整检出文件树（`search_text`/`locate_symbol`/`read_lines` 接口不变） |
 | 覆盖校验 | `changed_files` 总数与本地 diff 文件数对比，不一致时在任务与报告标注部分覆盖（作为 compare 方案的兜底） |
 
+实现口径：`PrSnapshot` 记录 `base_ref`、`merge_base_sha` 与 `changed_files_count`（PR 元数据），不再承载 diff 文本；`fetch_file` 已随 contents 路径移除。`Coverage` 新增 `input_complete`、`input_files_declared`、`input_files_in_diff`，`ReviewResult` 记录 `merge_base`；报告"任务信息"展示 merge base、"覆盖范围"展示输入完整性，输入不完整时结论不给 green。
+
 ## 迁移与兼容
 
-- GitHub diff 文本方案可作为小 PR 的快速路径保留，或整体切换；切换前需用同一 PR 对比两种来源的 diff 输出一致性（建议在实现时用 fixture 固化）。
+- 已选择整体切换：GitHub diff 文本路径与 contents API 逐文件拉取已移除，`fetch_pr` 只做元数据与 merge base 请求。两种来源的 diff 一致性由同一 PR 的真实运行验收对比（解析器 fixture 测试覆盖 rename 等格式细节）。
 - 现有 diff 解析器（`ingestion/diff.py`）不受影响：本地 `git diff` 产出的仍是 unified diff。
 - 私有仓库：无 blob 克隆与 fetch 走同一凭证注入通道（`prepare_repository` 现方案）。
 

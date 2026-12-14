@@ -1,3 +1,5 @@
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -18,6 +20,7 @@ from code_review.ingestion.github import (
     parse_pr_url,
     snapshot_from_pr,
 )
+from code_review.ingestion.repository import prepare_repository
 
 
 def test_pr_url_accepts_common_variants() -> None:
@@ -37,7 +40,13 @@ def test_pr_url_accepts_common_variants() -> None:
 API_BASE = "https://api.github.test"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 REF = PullRequestRef(owner="octocat", repo="demo", number=1347)
-PR_PAYLOAD = {"number": 1347, "base": {"sha": "base123"}, "head": {"sha": "head456"}}
+PR_PAYLOAD = {
+    "number": 1347,
+    "base": {"sha": "base123", "ref": "main"},
+    "head": {"sha": "head456"},
+    "changed_files": 3,
+}
+MERGE_BASE_PAYLOAD = {"merge_base_commit": {"sha": "merge789"}}
 
 
 def _renamed_diff() -> str:
@@ -51,15 +60,15 @@ def test_pr_url_parsing_rejects_invalid() -> None:
     assert ref == PullRequestRef(owner="octocat", repo="demo", number=1347)
 
 
-async def test_pr_uses_pinned_commit_pair() -> None:
+async def test_pr_fetches_metadata_and_merge_base_without_diff() -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.url.path.endswith("/pulls/1347"):
             return httpx.Response(200, json=PR_PAYLOAD)
-        if "/compare/" in request.url.path:
-            return httpx.Response(200, text=_renamed_diff())
+        if request.url.path.endswith("/compare/base123...head456"):
+            return httpx.Response(200, json=MERGE_BASE_PAYLOAD)
         return httpx.Response(404)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
@@ -67,29 +76,79 @@ async def test_pr_uses_pinned_commit_pair() -> None:
 
     assert snapshot.repository_id == "octocat/demo"
     assert snapshot.number == 1347
+    assert snapshot.base_ref == "main"
     assert snapshot.base_sha == "base123"
     assert snapshot.head_sha == "head456"
+    assert snapshot.merge_base_sha == "merge789"
+    assert snapshot.changed_files_count == 3
     compare_paths = [request.url.path for request in requests if "/compare/" in request.url.path]
     assert compare_paths == ["/repos/octocat/demo/compare/base123...head456"]
-    diff_requests = [request for request in requests if "/compare/" in request.url.path]
-    assert diff_requests[0].headers["Accept"] == "application/vnd.github.diff"
-    assert snapshot.changed_files[0].path == "src/new_name.py"
+    # 不再请求 GitHub 渲染的 diff 文本
+    assert all(
+        request.headers.get("accept") != "application/vnd.github.diff" for request in requests
+    )
 
 
-async def test_expected_head_mismatch_rejects_before_fetching_diff() -> None:
+async def test_expected_head_mismatch_rejects_before_compare() -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.url.path.endswith("/pulls/1347"):
             return httpx.Response(200, json=PR_PAYLOAD)
-        return httpx.Response(200, text=_renamed_diff())
+        return httpx.Response(200, json=MERGE_BASE_PAYLOAD)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(RevisionConflict, match="head999"):
             await GitHubClient(client, api_base=API_BASE).fetch_pr(REF, expected_head="head999")
 
     assert all("/compare/" not in request.url.path for request in requests)
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"number": 1347, "base": {}, "head": {}}, "提交信息"),
+        ({"number": 1347, "base": {"sha": "b"}, "head": {"sha": "h"}}, None),
+        (
+            {
+                "number": 1347,
+                "base": {"sha": "b", "ref": "main"},
+                "head": {"sha": "h"},
+                "changed_files": "3",
+            },
+            "提交标识",
+        ),
+    ],
+)
+async def test_malformed_pr_payloads_are_rejected(payload: dict, message: str | None) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(GitHubResponseError) as excinfo:
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
+
+    assert message is None or message in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"merge_base_commit": {}}, None),
+        ({"merge_base_commit": {"sha": ""}}, None),
+        ({}, None),
+    ],
+)
+async def test_malformed_merge_base_payloads_are_rejected(payload: dict, message: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/1347"):
+            return httpx.Response(200, json=PR_PAYLOAD)
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(GitHubResponseError):
+            await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
 
 
 @pytest.mark.parametrize(
@@ -110,26 +169,6 @@ async def test_repository_access_errors_are_classified(
             await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
 
     assert "ms-secret-token" not in str(excinfo.value)
-
-
-async def test_fetch_file_reads_pinned_commit() -> None:
-    requests: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        if request.url.path == "/repos/octocat/demo/contents/src/app.py":
-            return httpx.Response(200, text="print('hi')\n")
-        return httpx.Response(404)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        content = await GitHubClient(client, api_base=API_BASE).fetch_file(
-            "octocat/demo", "src/app.py", commit="head456"
-        )
-
-    assert content == "print('hi')\n"
-    request = requests[0]
-    assert request.url.params["ref"] == "head456"
-    assert request.headers["Accept"] == "application/vnd.github.raw"
 
 
 def test_renamed_file_preserves_old_and_new_anchors() -> None:
@@ -212,94 +251,155 @@ async def test_missing_commit_shas_are_rejected() -> None:
             await GitHubClient(client, api_base=API_BASE).fetch_pr(REF)
 
 
-async def test_fetch_file_encodes_special_paths() -> None:
-    captured: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured.append(request)
-        return httpx.Response(200, text="x = 1\n")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        await GitHubClient(client, api_base=API_BASE).fetch_file(
-            "octocat/demo", "src/c#dir/a?b.py", commit="head456"
-        )
-
-    raw_path = captured[0].url.raw_path.decode()
-    assert raw_path == "/repos/octocat/demo/contents/src/c%23dir/a%3Fb.py?ref=head456"
+def _git(cwd: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={"GIT_CONFIG_GLOBAL": "/dev/null", "PATH": "/usr/bin:/bin"},
+    )
+    return result.stdout.strip()
 
 
-_SNAPSHOT_DIFF = (
-    "diff --git a/added.py b/added.py\n"
-    "new file mode 100644\n"
-    "--- /dev/null\n"
-    "+++ b/added.py\n"
-    "@@ -0,0 +1 @@\n"
-    "+X = 1\n"
-    "diff --git a/removed.py b/removed.py\n"
-    "deleted file mode 100644\n"
-    "--- a/removed.py\n"
-    "+++ /dev/null\n"
-    "@@ -1 +0,0 @@\n"
-    "-X = 1\n"
-    "diff --git a/img.png b/img.png\n"
-    "Binary files a/img.png and b/img.png differ\n"
-    "diff --git a/kept.py b/kept.py\n"
-    "--- a/kept.py\n"
-    "+++ b/kept.py\n"
-    "@@ -1 +1 @@\n"
-    "-A\n"
-    "+B\n"
-)
+def _commit_all(cwd: Path, message: str) -> str:
+    _git(cwd, "add", "-A")
+    _git(
+        cwd,
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+    return _git(cwd, "rev-parse", "HEAD")
 
 
-async def test_snapshot_from_pr_skips_deleted_and_binary() -> None:
-    fetched: list[str] = []
+def _pr_repo(tmp_path: Path) -> tuple[Path, str, str, str]:
+    """构造 PR 场景：main 停在 base，PR 提交新增/修改/删除/二进制各一个文件。"""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    (origin / "kept.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (origin / "removed.py").write_text("OLD = 1\n", encoding="utf-8")
+    (origin / "img.bin").write_bytes(b"\x00\x01\x02binary")
+    base = _commit_all(origin, "base")
+    _git(origin, "checkout", "-q", "--detach")
+    (origin / "added.py").write_text("NEW = 1\n", encoding="utf-8")
+    (origin / "kept.py").write_text("VALUE = 2\n", encoding="utf-8")
+    (origin / "removed.py").unlink()
+    (origin / "img.bin").write_bytes(b"\x00\xff\xffbinary2")
+    head = _commit_all(origin, "pr")
+    _git(origin, "update-ref", "refs/pull/1347/head", head)
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    return origin, base, head, "main"
+
+
+def _metadata_handler(
+    origin: Path, base: str, head: str, base_ref: str
+) -> Callable[[httpx.Request], httpx.Response]:
+    count = 4  # added.py、kept.py、removed.py、img.bin
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/pulls/1347"):
-            return httpx.Response(200, json=PR_PAYLOAD)
+            return httpx.Response(
+                200,
+                json={
+                    "number": 1347,
+                    "base": {"sha": base, "ref": base_ref},
+                    "head": {"sha": head},
+                    "changed_files": count,
+                },
+            )
         if "/compare/" in request.url.path:
-            return httpx.Response(200, text=_SNAPSHOT_DIFF)
-        fetched.append(request.url.path)
-        if request.url.path.endswith("added.py"):
-            return httpx.Response(200, text="X = 1\n")
-        if request.url.path.endswith("kept.py"):
-            return httpx.Response(200, text="B\n")
+            return httpx.Response(200, json={"merge_base_commit": {"sha": base}})
         return httpx.Response(404)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        github = GitHubClient(http, api_base=API_BASE)
-        pr = await github.fetch_pr(REF)
-        snapshot = await snapshot_from_pr(github, pr)
+    return handler
 
+
+async def test_snapshot_from_pr_reads_local_checkout(tmp_path: Path) -> None:
+    origin, base, head, base_ref = _pr_repo(tmp_path)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        _metadata_handler(origin, base, head, base_ref)
+    )) as http:
+        pr = await GitHubClient(http, api_base=API_BASE).fetch_pr(REF)
+    checkout = await prepare_repository(
+        str(origin),
+        commit=head,
+        fetch_ref="refs/pull/1347/head",
+        workspace=tmp_path / "repos",
+        base_ref=base_ref,
+        merge_base=base,
+    )
+    snapshot = snapshot_from_pr(pr, checkout)
+
+    assert snapshot.source == "github_pr"
+    assert snapshot.version == head
+    assert snapshot.merge_base_sha == base
+    assert snapshot.declared_changed_files == 4
+    assert snapshot.raw_input == checkout.diff
+    assert snapshot.repository == checkout
+    # 删除与二进制文件跳过，其余读自本地工作树
     assert [file.path for file in snapshot.source_files] == ["added.py", "kept.py"]
-    assert snapshot.version == "head456"
-    assert not any("removed.py" in path or "img.png" in path for path in fetched)
+    contents = {file.path: file.content for file in snapshot.source_files}
+    assert contents["added.py"] == "NEW = 1\n"
+    assert contents["kept.py"] == "VALUE = 2\n"
+    paths = [changed.path for changed in snapshot.changed_files]
+    assert paths == ["added.py", "img.bin", "kept.py", "removed.py"]
+    statuses = {changed.path: changed.status for changed in snapshot.changed_files}
+    assert statuses == {
+        "added.py": "added",
+        "img.bin": "modified",
+        "kept.py": "modified",
+        "removed.py": "deleted",
+    }
+    assert snapshot.anchors
+    assert any(anchor.path == "removed.py" and anchor.side == "old" for anchor in snapshot.anchors)
 
 
-async def test_snapshot_from_pr_fetches_concurrently() -> None:
-    import asyncio
-    import time
+async def test_snapshot_from_pr_skips_unreadable_files(tmp_path: Path) -> None:
+    origin, base, head, base_ref = _pr_repo(tmp_path)
 
-    diff = "".join(
-        f"diff --git a/f{i}.py b/f{i}.py\n--- a/f{i}.py\n+++ b/f{i}.py\n@@ -1 +1 @@\n-a\n+b\n"
-        for i in range(3)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        _metadata_handler(origin, base, head, base_ref)
+    )) as http:
+        pr = await GitHubClient(http, api_base=API_BASE).fetch_pr(REF)
+    checkout = await prepare_repository(
+        str(origin),
+        commit=head,
+        fetch_ref="refs/pull/1347/head",
+        workspace=tmp_path / "repos",
+        base_ref=base_ref,
+        merge_base=base,
+    )
+    # 模拟检出不完整：工作树缺少一个变更文件
+    (checkout.root / "added.py").unlink()
+
+    snapshot = snapshot_from_pr(pr, checkout)
+
+    assert [file.path for file in snapshot.source_files] == ["kept.py"]
+
+
+async def test_snapshot_requires_local_diff(tmp_path: Path) -> None:
+    origin, base, head, base_ref = _pr_repo(tmp_path)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        _metadata_handler(origin, base, head, base_ref)
+    )) as http:
+        pr = await GitHubClient(http, api_base=API_BASE).fetch_pr(REF)
+    checkout = await prepare_repository(
+        str(origin),
+        commit=head,
+        fetch_ref=f"refs/pull/{REF.number}/head",
+        workspace=tmp_path / "repos",
     )
 
-    async def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/pulls/1347"):
-            return httpx.Response(200, json=PR_PAYLOAD)
-        if "/compare/" in request.url.path:
-            return httpx.Response(200, text=diff)
-        await asyncio.sleep(0.2)
-        return httpx.Response(200, text="x\n")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        github = GitHubClient(http, api_base=API_BASE)
-        pr = await github.fetch_pr(REF)
-        start = time.monotonic()
-        snapshot = await snapshot_from_pr(github, pr)
-        elapsed = time.monotonic() - start
-
-    assert len(snapshot.source_files) == 3
-    assert elapsed < 0.5
+    with pytest.raises(ValueError, match="diff"):
+        snapshot_from_pr(pr, checkout)

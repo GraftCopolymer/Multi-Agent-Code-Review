@@ -2,6 +2,8 @@
 
 后端工程使用 Python 3.12.16、FastAPI 和 `uv`。当前已完成第一个里程碑（开发计划任务 1–6）：配置加载、任务持久化、GitHub PR 接入、上下文提取、四类专职 Agent 评审、工具调用式仲裁与可追溯报告。
 
+PR 评审的 diff 与源文件来自本地无 blob 检出（`docs/local-diff.md`）：GitHub API 只取 PR 元数据与 merge base，`prepare_repository` 无 blob 抓取 base 分支与 pull head 后本地计算三点 diff，仓库浏览工具读完整检出文件树。
+
 后端网络调用采用 Python 异步接口。GitHub、模型服务和 Qdrant 分别使用 `httpx.AsyncClient`、`openai.AsyncOpenAI` 和 `qdrant_client.AsyncQdrantClient`。
 
 ## 本地命令

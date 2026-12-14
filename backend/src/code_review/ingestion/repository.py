@@ -15,6 +15,8 @@ class RepositoryCheckout(BaseModel):
 
     root: Path
     commit: str
+    merge_base: str | None = None
+    diff: str | None = None
 
 
 class RepositoryPrepareError(RuntimeError):
@@ -57,9 +59,14 @@ async def prepare_repository(
     fetch_ref: str,
     workspace: Path,
     token: str | None = None,
+    base_ref: str | None = None,
+    merge_base: str | None = None,
 ) -> RepositoryCheckout:
-    """把 remote 在 fetch_ref 指向的提交浅取到 workspace 下，并核对 HEAD 与 commit 一致。
+    """把 remote 在 fetch_ref 指向的提交取到 workspace 下，并核对 HEAD 与 commit 一致。
 
+    提供 base_ref 时进入 PR 模式：无 blob 抓取 base 分支与 pull head 的完整提交历史，
+    以 merge_base（缺省时本地 git merge-base 兜底）为起点本地计算三点 diff，
+    并检出 pinned 提交供仓库浏览工具读取完整文件树。
     访问凭证只通过子进程环境注入，不出现在命令参数、检出目录与日志中。
     """
     root = workspace / f"repo-{commit[:12]}"
@@ -68,9 +75,34 @@ async def prepare_repository(
     try:
         await _run_git(["init", "-q", "."], cwd=root)
         await _run_git(["remote", "add", "origin", remote], cwd=root)
-        await _run_git(["fetch", "--depth", "1", "origin", fetch_ref], cwd=root, extra_env=env)
-        await _run_git(["checkout", "-q", "--detach", "FETCH_HEAD"], cwd=root)
+        if base_ref is None:
+            await _run_git(["fetch", "--depth", "1", "origin", fetch_ref], cwd=root, extra_env=env)
+            await _run_git(["checkout", "-q", "--detach", "FETCH_HEAD"], cwd=root)
+            resolved_base = None
+        else:
+            await _run_git(
+                [
+                    "fetch",
+                    "--filter=blob:none",
+                    "origin",
+                    f"+{base_ref}:refs/pr-review/base",
+                    f"+{fetch_ref}:refs/pr-review/head",
+                ],
+                cwd=root,
+                extra_env=env,
+            )
+            resolved_base = merge_base or await _run_git(
+                ["merge-base", "refs/pr-review/base", "refs/pr-review/head"], cwd=root
+            )
+            await _run_git(["checkout", "-q", "--detach", commit], cwd=root)
         head = await _run_git(["rev-parse", "HEAD"], cwd=root)
+        diff = (
+            await _run_git(
+                ["diff", "--no-color", "--find-renames", resolved_base, head], cwd=root
+            )
+            if resolved_base is not None
+            else None
+        )
     except RepositoryPrepareError:
         shutil.rmtree(root, ignore_errors=True)
         raise
@@ -79,8 +111,15 @@ async def prepare_repository(
         raise RepositoryPrepareError(
             f"检出的提交 {head[:12]} 与评审版本 {commit[:12]} 不一致"
         )
-    logger.info("repository_prepared", remote=remote, commit=commit, root=str(root))
-    return RepositoryCheckout(root=root, commit=commit)
+    logger.info(
+        "repository_prepared",
+        remote=remote,
+        commit=commit,
+        merge_base=resolved_base,
+        diff_lines=None if diff is None else len(diff.splitlines()),
+        root=str(root),
+    )
+    return RepositoryCheckout(root=root, commit=commit, merge_base=resolved_base, diff=diff)
 
 
 def cleanup_repository(checkout: RepositoryCheckout) -> None:

@@ -8,7 +8,9 @@
 
 说明：
 - 配置从 backend/.env 读取（见 .env-template）；GITHUB_TOKEN 环境变量可选，
-  用于私有仓库、提升限额以及 repository 级别的仓库检出。
+  用于私有仓库与提升限额。
+- PR diff 由本地无 blob 检出计算（见 docs/local-diff.md）：GitHub API 只取
+  PR 元数据与 merge base，diff 与源文件均来自本地检出。
 - 日志以 JSON 行写入 runtime/logs/backend.jsonl 并同步输出到终端，包含每次
   模型调用的思维链、输出文本和工具调用的参数与结果。
 - --database 指定 SQLite 文件路径（默认 runtime/sqlite/review.db）。
@@ -106,7 +108,6 @@ async def _run(args: argparse.Namespace) -> int:
         ) as http:
             client = GitHubClient(http)
             pr = await client.fetch_pr(ref)
-            snapshot = await snapshot_from_pr(client, pr)
     except (GitHubClientError, httpx.HTTPError) as exc:
         logger.error("github_fetch_failed", reason=f"{type(exc).__name__}: {str(exc)[:200]}")
         return 1
@@ -133,15 +134,16 @@ async def _run(args: argparse.Namespace) -> int:
     label = f"task:{task.id}"
     checkout: RepositoryCheckout | None = None
     try:
-        if config.context_level == "repository":
-            checkout = await prepare_repository(
-                f"https://github.com/{pr.repository_id}.git",
-                commit=pr.head_sha,
-                fetch_ref=f"refs/pull/{pr.number}/head",
-                workspace=Path("runtime/repos") / str(task.id),
-                token=token,
-            )
-            snapshot = snapshot.model_copy(update={"repository": checkout})
+        checkout = await prepare_repository(
+            f"https://github.com/{pr.repository_id}.git",
+            commit=pr.head_sha,
+            fetch_ref=f"refs/pull/{pr.number}/head",
+            workspace=Path("runtime/repos") / str(task.id),
+            token=token,
+            base_ref=pr.base_ref,
+            merge_base=pr.merge_base_sha,
+        )
+        snapshot = snapshot_from_pr(pr, checkout)
         result = await review_engine.review(snapshot, config)
         await results.save(task.id, result)
     except Exception as exc:
@@ -163,6 +165,7 @@ async def _run(args: argparse.Namespace) -> int:
 
     print(f"task_id={task.id}")
     print(f"head_sha={pr.head_sha}")
+    print(f"merge_base={pr.merge_base_sha}")
     print(f"state={result.state} conclusion={result.conclusion.verdict}")
     print(f"raw_findings={len(result.raw_findings)} final_findings={len(result.final_findings)}")
     print(f"report={output_path}")

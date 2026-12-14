@@ -91,3 +91,43 @@ def test_arbitration_decision_is_rendered() -> None:
     report = render_markdown(_task(), _result(arbitration=(decision,)))
     assert "arb-1" in report
     assert "误报 与实际行为不符" in report
+
+
+def test_merge_base_is_rendered_when_present() -> None:
+    report = render_markdown(_task(), _result(merge_base="merge789"))
+    assert "- 评审基线 (merge base): merge789" in report
+
+    plain = render_markdown(_task(), _result())
+    assert "merge base" not in plain
+
+
+def test_input_coverage_is_rendered() -> None:
+    partial = _result(
+        coverage=Coverage(
+            complete=True,
+            attempted=(),
+            succeeded=(),
+            failed=(),
+            input_complete=False,
+            input_files_declared=4,
+            input_files_in_diff=2,
+        )
+    )
+    report = render_markdown(_task(), partial)
+    assert "输入完整性: 部分覆盖（diff 含 2 个文件，来源声明 4 个）" in report
+
+    complete = _result(
+        coverage=Coverage(
+            complete=True,
+            attempted=(),
+            succeeded=(),
+            failed=(),
+            input_complete=True,
+            input_files_declared=4,
+            input_files_in_diff=4,
+        )
+    )
+    assert "输入完整性: 完整（4 个变更文件）" in render_markdown(_task(), complete)
+
+    non_pr = render_markdown(_task(), _result())
+    assert "输入完整性" not in non_pr

@@ -39,18 +39,14 @@ class ReviewEngine:
             prompts=self._prompts,
             repository=snapshot.repository,
         )
-        coverage = Coverage(
-            complete=not batch.failed,
-            attempted=batch.attempted,
-            succeeded=batch.succeeded,
-            failed=batch.failed,
-        )
+        coverage = build_coverage(batch, snapshot)
         conclusion = build_conclusion(
             outcome.final_findings, coverage, config.low_severity_green_limit
         )
         return ReviewResult(
             state=_result_state(batch),
             version=snapshot.version,
+            merge_base=snapshot.merge_base_sha,
             raw_findings=batch.raw_findings,
             arbitration=outcome.decisions,
             arbitration_failures=outcome.failures,
@@ -73,6 +69,21 @@ def _result_state(batch: AgentBatchResult) -> Literal["completed", "partial", "f
     return "completed"
 
 
+def build_coverage(batch: AgentBatchResult, snapshot: SourceSnapshot) -> Coverage:
+    """Agent 维度的完成情况，外加输入完整性（PR 声明的变更文件数 vs 实际 diff 文件数）。"""
+    declared = snapshot.declared_changed_files
+    in_diff = len(snapshot.changed_files) if declared is not None else None
+    return Coverage(
+        complete=not batch.failed,
+        attempted=batch.attempted,
+        succeeded=batch.succeeded,
+        failed=batch.failed,
+        input_complete=declared is None or in_diff == declared,
+        input_files_declared=declared,
+        input_files_in_diff=in_diff,
+    )
+
+
 def build_conclusion(
     final_findings: tuple[FinalFinding, ...], coverage: Coverage, low_limit: int
 ) -> Conclusion:
@@ -84,6 +95,13 @@ def build_conclusion(
     if not coverage.complete:
         missing = ", ".join(failure.agent.value for failure in coverage.failed) or "未知"
         reason = f"评审未完整覆盖（{missing} 失败），不给出 green 结论"
+        return Conclusion(verdict="yellow", rationale=reason)
+    if not coverage.input_complete:
+        reason = (
+            "输入不完整（diff 含 "
+            f"{coverage.input_files_in_diff} 个文件，来源声明 {coverage.input_files_declared}"
+            " 个），不给出 green 结论"
+        )
         return Conclusion(verdict="yellow", rationale=reason)
     if low_count > low_limit:
         reason = f"low 问题数量 {low_count} 超过阈值 {low_limit}"

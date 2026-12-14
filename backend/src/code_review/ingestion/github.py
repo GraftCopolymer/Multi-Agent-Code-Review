@@ -1,12 +1,11 @@
-import asyncio
 import re
-from urllib.parse import quote
 
 import httpx
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from code_review.ingestion.diff import ChangedFile, line_anchors, parse_diff
+from code_review.ingestion.diff import line_anchors, parse_diff
+from code_review.ingestion.repository import RepositoryCheckout
 from code_review.parsing.context import SourceFile, SourceSnapshot
 
 logger = structlog.get_logger()
@@ -15,9 +14,6 @@ _PR_URL = re.compile(
     r"^https?://(?:www\.)?github\.com/([^/?#\s]+)/([^/?#\s]+)/pull/(\d+)(?:[/?#].*)?$",
     re.IGNORECASE,
 )
-_DIFF_MEDIA = "application/vnd.github.diff"
-_RAW_MEDIA = "application/vnd.github.raw"
-_FETCH_CONCURRENCY = 8
 
 
 class PullRequestRef(BaseModel):
@@ -33,10 +29,11 @@ class PrSnapshot(BaseModel):
 
     repository_id: str
     number: int
+    base_ref: str
     base_sha: str
     head_sha: str
-    diff: str
-    changed_files: tuple[ChangedFile, ...]
+    merge_base_sha: str
+    changed_files_count: int
 
 
 class GitHubClientError(RuntimeError):
@@ -114,6 +111,7 @@ class GitHubClient:
     async def fetch_pr(
         self, ref: PullRequestRef, *, expected_head: str | None = None
     ) -> PrSnapshot:
+        """获取 PR 元数据与 merge base；diff 一律由本地检出计算，不请求 GitHub 渲染。"""
         pr_path = f"/repos/{ref.owner}/{ref.repo}/pulls/{ref.number}"
         response = await self._client.get(f"{self._api_base}{pr_path}")
         _raise_for_status(response)
@@ -122,8 +120,12 @@ class GitHubClient:
         except ValueError as exc:
             raise GitHubResponseError(f"PR 响应不是有效 JSON: {pr_path}") from exc
         try:
-            base_sha = payload["base"]["sha"]
-            head_sha = payload["head"]["sha"]
+            base = payload["base"]
+            head = payload["head"]
+            base_sha = base["sha"]
+            base_ref = base["ref"]
+            head_sha = head["sha"]
+            changed_files_count = payload["changed_files"]
         except (KeyError, TypeError) as exc:
             raise GitHubResponseError(f"PR 响应缺少提交信息: {pr_path}") from exc
         if not (
@@ -131,74 +133,73 @@ class GitHubClient:
             and base_sha
             and isinstance(head_sha, str)
             and head_sha
+            and isinstance(base_ref, str)
+            and base_ref
+            and isinstance(changed_files_count, int)
+            and changed_files_count >= 0
         ):
             raise GitHubResponseError(f"PR 响应缺少提交标识: {pr_path}")
         if expected_head is not None and expected_head != head_sha:
             raise RevisionConflict(f"预期评审版本 {expected_head} 与实际 head {head_sha} 不一致")
         compare_path = f"/repos/{ref.owner}/{ref.repo}/compare/{base_sha}...{head_sha}"
-        diff_response = await self._client.get(
-            f"{self._api_base}{compare_path}", headers={"Accept": _DIFF_MEDIA}
-        )
-        _raise_for_status(diff_response)
-        diff = diff_response.text
+        compare_response = await self._client.get(f"{self._api_base}{compare_path}")
+        _raise_for_status(compare_response)
+        try:
+            compare_payload = compare_response.json()
+            merge_base_sha = compare_payload["merge_base_commit"]["sha"]
+        except ValueError as exc:
+            raise GitHubResponseError(f"compare 响应不是有效 JSON: {compare_path}") from exc
+        except (KeyError, TypeError) as exc:
+            raise GitHubResponseError(f"compare 响应缺少 merge base: {compare_path}") from exc
+        if not (isinstance(merge_base_sha, str) and merge_base_sha):
+            raise GitHubResponseError(f"compare 响应缺少 merge base: {compare_path}")
         snapshot = PrSnapshot(
             repository_id=f"{ref.owner}/{ref.repo}",
             number=ref.number,
+            base_ref=base_ref,
             base_sha=base_sha,
             head_sha=head_sha,
-            diff=diff,
-            changed_files=tuple(parse_diff(diff)),
+            merge_base_sha=merge_base_sha,
+            changed_files_count=changed_files_count,
         )
         logger.info(
             "pull_request_fetched",
             repository_id=snapshot.repository_id,
             number=snapshot.number,
+            base_ref=base_ref,
             base_sha=base_sha,
             head_sha=head_sha,
-            changed_files=len(snapshot.changed_files),
+            merge_base_sha=merge_base_sha,
+            changed_files=changed_files_count,
         )
         return snapshot
 
-    async def fetch_file(self, repository_id: str, path: str, *, commit: str) -> str:
-        encoded = quote(path, safe="/")
-        file_path = f"/repos/{repository_id}/contents/{encoded}"
-        response = await self._client.get(
-            f"{self._api_base}{file_path}",
-            params={"ref": commit},
-            headers={"Accept": _RAW_MEDIA},
-        )
-        _raise_for_status(response)
-        if "json" in response.headers.get("content-type", "").lower():
-            raise GitHubResponseError(f"文件内容响应不是原始文本: {file_path}")
-        return response.text
 
-
-async def snapshot_from_pr(client: GitHubClient, pr: PrSnapshot) -> SourceSnapshot:
-    """把已固定的 PR 快照转换为评审快照；源文件内容按 head 提交并发获取。"""
-    candidates = [
-        changed
-        for changed in pr.changed_files
-        if not changed.is_binary and changed.status != "deleted"
-    ]
-    semaphore = asyncio.Semaphore(_FETCH_CONCURRENCY)
-
-    async def fetch(changed: ChangedFile) -> SourceFile | None:
-        async with semaphore:
-            try:
-                content = await client.fetch_file(
-                    pr.repository_id, changed.path, commit=pr.head_sha
-                )
-            except GitHubClientError as exc:
-                logger.warning("source_file_unavailable", path=changed.path, reason=str(exc))
-                return None
-            return SourceFile(path=changed.path, content=content)
-
-    fetched = await asyncio.gather(*(fetch(changed) for changed in candidates))
+def snapshot_from_pr(pr: PrSnapshot, checkout: RepositoryCheckout) -> SourceSnapshot:
+    """把 PR 元数据与本地检出的 diff 组装为评审快照；源文件直接读检出工作树。"""
+    if checkout.diff is None:
+        raise ValueError("检出结果不包含本地 diff，无法组装 PR 快照")
+    changed_files = parse_diff(checkout.diff)
+    source_files: list[SourceFile] = []
+    for changed in changed_files:
+        if changed.is_binary or changed.status == "deleted":
+            continue
+        try:
+            content = (checkout.root / changed.path).read_text(
+                encoding="utf-8", errors="replace"
+            )
+        except OSError as exc:
+            logger.warning("source_file_unavailable", path=changed.path, reason=str(exc))
+            continue
+        source_files.append(SourceFile(path=changed.path, content=content))
     return SourceSnapshot(
         source="github_pr",
         version=pr.head_sha,
-        raw_input=pr.diff,
-        anchors=tuple(line_anchors(pr.changed_files)),
-        changed_files=pr.changed_files,
-        source_files=tuple(file for file in fetched if file is not None),
+        raw_input=checkout.diff,
+        anchors=tuple(line_anchors(changed_files)),
+        changed_files=tuple(changed_files),
+        source_files=tuple(source_files),
+        repository=checkout,
+        merge_base_sha=pr.merge_base_sha,
+        declared_changed_files=pr.changed_files_count,
     )

@@ -1,5 +1,6 @@
 from code_review.review.contracts import (
     AgentRole,
+    Coverage,
     FinalFinding,
     FindingLocation,
     ReviewResult,
@@ -26,6 +27,7 @@ def render_markdown(task: ReviewTask, result: ReviewResult) -> str:
         f"- 代码来源: {task.source}",
         f"- 评审对象: {task.target.kind} {task.target.object_key}",
         f"- 评审版本: {result.version}",
+        *([f"- 评审基线 (merge base): {result.merge_base}"] if result.merge_base else []),
         f"- 任务状态: {task.state.value}",
         f"- 评审状态: {result.state}",
         f"- 综合结论: {result.conclusion.verdict}",
@@ -35,6 +37,7 @@ def render_markdown(task: ReviewTask, result: ReviewResult) -> str:
         f"- 已评审维度: {_join_roles(result.coverage.attempted)}",
         f"- 成功维度: {_join_roles(result.coverage.succeeded)}",
         f"- 失败维度: {_render_failures(result)}",
+        *_input_coverage_lines(result.coverage),
         "",
         "## 最终问题",
         "",
@@ -85,6 +88,18 @@ def _render_failures(result: ReviewResult) -> str:
     return "; ".join(
         f"{failure.agent.value}（{failure.reason}）" for failure in result.coverage.failed
     )
+
+
+def _input_coverage_lines(coverage: Coverage) -> list[str]:
+    if coverage.input_files_declared is None:
+        return []
+    if coverage.input_complete:
+        return [f"- 输入完整性: 完整（{coverage.input_files_declared} 个变更文件）"]
+    return [
+        "- 输入完整性: 部分覆盖"
+        f"（diff 含 {coverage.input_files_in_diff} 个文件，"
+        f"来源声明 {coverage.input_files_declared} 个）"
+    ]
 
 
 def _render_finding(finding: FinalFinding) -> list[str]:

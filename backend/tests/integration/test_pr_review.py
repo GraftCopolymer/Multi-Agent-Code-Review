@@ -1,4 +1,5 @@
 import json
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from alembic.config import Config
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from code_review.ingestion.github import GitHubClient, parse_pr_url, snapshot_from_pr
+from code_review.ingestion.repository import prepare_repository
 from code_review.persistence.results import ResultStore
 from code_review.persistence.tasks import TaskStore
 from code_review.prompting.templates import PromptLibrary
@@ -26,24 +28,6 @@ from code_review.review.model import ModelRequest, ModelResult
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 API_BASE = "https://api.github.test"
-PR_PAYLOAD = {"number": 1347, "base": {"sha": "base123"}, "head": {"sha": "head456"}}
-DIFF = (
-    "diff --git a/src/app.py b/src/app.py\n"
-    "--- a/src/app.py\n"
-    "+++ b/src/app.py\n"
-    "@@ -1,3 +1,4 @@\n"
-    " def load(path):\n"
-    "-    data = open(path).read()\n"
-    "+    with open(path) as handle:\n"
-    "+        data = handle.read()\n"
-    "     return data\n"
-)
-FILE_CONTENT = (
-    "def load(path):\n"
-    "    with open(path) as handle:\n"
-    "        data = handle.read()\n"
-    "    return data\n"
-)
 
 
 def _migrate(db_path: Path) -> None:
@@ -100,14 +84,77 @@ class ScriptedModel:
         return ModelResult(text="")
 
 
+def _git(cwd: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={"GIT_CONFIG_GLOBAL": "/dev/null", "PATH": "/usr/bin:/bin"},
+    )
+    return result.stdout.strip()
+
+
+def _commit_all(cwd: Path, message: str) -> str:
+    _git(cwd, "add", "-A")
+    _git(
+        cwd,
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+    return _git(cwd, "rev-parse", "HEAD")
+
+
+def _pr_repo(tmp_path: Path) -> tuple[Path, str, str]:
+    """main 停在 base；PR 提交把 src/app.py 的裸 open 改为 with 语句。"""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    (origin / "src").mkdir()
+    (origin / "src" / "app.py").write_text(
+        "def load(path):\n    data = open(path).read()\n    return data\n", encoding="utf-8"
+    )
+    base = _commit_all(origin, "base")
+    _git(origin, "checkout", "-q", "--detach")
+    (origin / "src" / "app.py").write_text(
+        "def load(path):\n"
+        "    with open(path) as handle:\n"
+        "        data = handle.read()\n"
+        "    return data\n",
+        encoding="utf-8",
+    )
+    head = _commit_all(origin, "pr")
+    _git(origin, "update-ref", "refs/pull/1347/head", head)
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    return origin, base, head
+
+
 async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
+    origin, base_sha, head_sha = _pr_repo(tmp_path)
+    requests: list[httpx.Request] = []
+
     def github_handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
         if request.url.path.endswith("/pulls/1347"):
-            return httpx.Response(200, json=PR_PAYLOAD)
+            return httpx.Response(
+                200,
+                json={
+                    "number": 1347,
+                    "base": {"sha": base_sha, "ref": "main"},
+                    "head": {"sha": head_sha},
+                    "changed_files": 1,
+                },
+            )
         if "/compare/" in request.url.path:
-            return httpx.Response(200, text=DIFF)
-        if request.url.path == "/repos/octocat/demo/contents/src/app.py":
-            return httpx.Response(200, text=FILE_CONTENT)
+            return httpx.Response(200, json={"merge_base_commit": {"sha": base_sha}})
         return httpx.Response(404)
 
     db_path = tmp_path / "review.sqlite3"
@@ -120,7 +167,21 @@ async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(github_handler)) as http:
         client = GitHubClient(http, api_base=API_BASE)
         pr = await client.fetch_pr(parse_pr_url("https://github.com/octocat/demo/pull/1347"))
-        snapshot = await snapshot_from_pr(client, pr)
+    checkout = await prepare_repository(
+        str(origin),
+        commit=head_sha,
+        fetch_ref="refs/pull/1347/head",
+        workspace=tmp_path / "repos",
+        base_ref="main",
+        merge_base=pr.merge_base_sha,
+    )
+    snapshot = snapshot_from_pr(pr, checkout)
+    # 只请求 PR 元数据与 merge base，不再逐文件拉取内容或请求 diff 文本
+    request_paths = [request.url.path for request in requests]
+    assert all("/contents/" not in path for path in request_paths)
+    assert all(
+        request.headers.get("accept") != "application/vnd.github.diff" for request in requests
+    )
 
     def _agent_result(agent: str, line: int) -> ModelResult:
         severity = "high" if agent in ("security", "logic_boundary") else "low"
@@ -183,7 +244,8 @@ async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
     await results.save(task.id, result)
 
     assert result.state == "completed"
-    assert result.version == "head456"
+    assert result.version == head_sha
+    assert result.merge_base == base_sha
     assert set(result.prompt_versions) == {role.value for role in AGENT_ORDER} | {"arbitration"}
     assert len(result.raw_findings) == 4
     assert len(result.arbitration) == 1
@@ -191,13 +253,18 @@ async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
     assert len(result.final_findings) == 3
     assert result.final_findings[0].source_ids == ("security-1", "logic_boundary-1")
     assert result.final_findings[0].decision_ids == ("arb-1",)
+    assert result.coverage.input_complete is True
+    assert result.coverage.input_files_declared == 1
+    assert result.coverage.input_files_in_diff == 1
 
     loaded_task = await tasks.get(task.id)
     assert loaded_task is not None
     assert loaded_task.state is TaskState.COMPLETED
     report = render_markdown(loaded_task, result)
-    assert "head456" in report
+    assert head_sha in report
+    assert f"- 评审基线 (merge base): {base_sha}" in report
     assert "src/app.py:2" in report
+    assert "输入完整性: 完整（1 个变更文件）" in report
 
     await engine.dispose()
     reloaded_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
@@ -207,6 +274,7 @@ async def test_pr_to_persisted_markdown(tmp_path: Path) -> None:
     await reloaded_engine.dispose()
 
     assert reloaded is not None
+    assert reloaded.merge_base == base_sha
     assert len(reloaded.raw_findings) == 4
     assert reloaded.arbitration[0].source_ids == ("security-1", "logic_boundary-1")
     assert reloaded.final_findings[0].source_ids == ("security-1", "logic_boundary-1")

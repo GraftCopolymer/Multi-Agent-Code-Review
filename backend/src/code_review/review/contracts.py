@@ -245,6 +245,9 @@ class Coverage(BaseModel):
     attempted: tuple[AgentRole, ...]
     succeeded: tuple[AgentRole, ...]
     failed: tuple[AgentRunFailure, ...]
+    input_complete: bool = True
+    input_files_declared: int | None = None
+    input_files_in_diff: int | None = None
 
 
 class Conclusion(BaseModel):
@@ -259,6 +262,7 @@ class ReviewResult(BaseModel):
 
     state: Literal["completed", "partial", "failed"]
     version: str
+    merge_base: str | None = None
     raw_findings: tuple[RawFinding, ...] = ()
     arbitration: tuple[ArbitrationDecision, ...] = ()
     arbitration_failures: tuple[str, ...] = ()
