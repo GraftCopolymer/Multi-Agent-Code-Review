@@ -1,10 +1,11 @@
 import re
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from code_review.ingestion.repository import RepositoryCheckout
-from code_review.review.contracts import ToolSpec
+from code_review.review.tooling import JsonTool
 
 _MAX_FILE_BYTES = 1_000_000
 _PREVIEW_CHARS = 200
@@ -154,24 +155,51 @@ class RepositoryTools:
         )
 
 
-def repository_tool_specs() -> tuple[ToolSpec, ToolSpec, ToolSpec]:
-    """三个仓库浏览工具的模型侧定义，供工具调用循环注册。"""
-    search = ToolSpec(
-        name="search_text",
-        description=(
-            "在本次评审检出的仓库版本中做大小写不敏感的文本搜索，"
-            "返回命中的文件、行号与行内容摘要。可用 glob 限定文件名（如 *.py）。"
-        ),
-        parameters=SearchTextInput.model_json_schema(),
+class SearchTextTool(JsonTool[SearchTextInput]):
+    name = "search_text"
+    description = (
+        "在本次评审检出的仓库版本中做大小写不敏感的文本搜索，"
+        "返回命中的文件、行号与行内容摘要。可用 glob 限定文件名（如 *.py）。"
     )
-    locate = ToolSpec(
-        name="locate_symbol",
-        description="按词边界定位符号在仓库中的出现位置（定义与引用），返回文件、行号与摘要。",
-        parameters=SymbolTextInput.model_json_schema(),
-    )
-    read = ToolSpec(
-        name="read_lines",
-        description="按行号区间读取仓库中指定文件的内容，返回带行号起点的行列表。",
-        parameters=ReadLinesInput.model_json_schema(),
-    )
-    return (search, locate, read)
+    input_model = SearchTextInput
+
+    def __init__(self, tools: RepositoryTools) -> None:
+        self._tools = tools
+
+    async def invoke(self, payload: SearchTextInput) -> dict[str, Any]:
+        hits = await self._tools.search_text(payload.query, glob=payload.glob)
+        return {"hits": [hit.model_dump() for hit in hits]}
+
+
+class LocateSymbolTool(JsonTool[SymbolTextInput]):
+    name = "locate_symbol"
+    description = "按词边界定位符号在仓库中的出现位置（定义与引用），返回文件、行号与摘要。"
+    input_model = SymbolTextInput
+
+    def __init__(self, tools: RepositoryTools) -> None:
+        self._tools = tools
+
+    async def invoke(self, payload: SymbolTextInput) -> dict[str, Any]:
+        hits = await self._tools.locate_symbol(payload.name)
+        return {"hits": [hit.model_dump() for hit in hits]}
+
+
+class ReadLinesTool(JsonTool[ReadLinesInput]):
+    name = "read_lines"
+    description = "按行号区间读取仓库中指定文件的内容，返回带行号起点的行列表。"
+    input_model = ReadLinesInput
+
+    def __init__(self, tools: RepositoryTools) -> None:
+        self._tools = tools
+
+    async def invoke(self, payload: ReadLinesInput) -> dict[str, Any]:
+        slice = await self._tools.read_lines(payload.path, payload.start_line, payload.end_line)
+        return {"slice": slice.model_dump()}
+
+
+def repository_tools(
+    checkout: RepositoryCheckout,
+) -> tuple[SearchTextTool, LocateSymbolTool, ReadLinesTool]:
+    """把检出版本的浏览能力包装为三个工具实例，供 ToolRegistry 登记。"""
+    tools = RepositoryTools(checkout)
+    return (SearchTextTool(tools), LocateSymbolTool(tools), ReadLinesTool(tools))

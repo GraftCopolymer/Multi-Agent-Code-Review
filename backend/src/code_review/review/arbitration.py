@@ -1,6 +1,4 @@
 import asyncio
-import json
-from collections.abc import Callable, Coroutine
 from typing import Any, Literal
 
 import structlog
@@ -19,16 +17,10 @@ from code_review.review.contracts import (
     Severity,
     TokenUsage,
     ToolCall,
-    ToolSpec,
 )
 from code_review.review.model import ModelClient, ModelRequest, ModelResult
-from code_review.review.tools import (
-    ReadLinesInput,
-    RepositoryTools,
-    SearchTextInput,
-    SymbolTextInput,
-    repository_tool_specs,
-)
+from code_review.review.tooling import JsonTool, Tool, ToolRegistry
+from code_review.review.tools import repository_tools
 
 logger = structlog.get_logger()
 
@@ -90,23 +82,48 @@ class _State:
         self.merged: list[_MergedGroup] = []
 
 
-def _tool_spec(config: ReviewConfig) -> ToolSpec:
+def _tool_description(config: ReviewConfig) -> str:
     allowed = ["dismiss", "keep"]
     if config.dedup_enabled:
         allowed.insert(0, "merge")
     if config.arbitration_enabled:
         allowed.insert(1, "resolve")
-    description = (
+    return (
         "提交一批仲裁裁决。允许的 action: "
         + ", ".join(allowed)
         + "。每条裁决必须包含 source_ids、action、rationale；merge/resolve 可附 final。"
         "一次调用可以提交多组裁决，意见被处理后不可再次引用。"
     )
-    return ToolSpec(
-        name=_TOOL_NAME,
-        description=description,
-        parameters=ArbitrationToolInput.model_json_schema(),
-    )
+
+
+class SubmitArbitrationTool(JsonTool[ArbitrationToolInput]):
+    """裁决提交工具：校验与执行共用 JsonTool 模板，参数级错误记入仲裁失败。"""
+
+    name = _TOOL_NAME
+    input_model = ArbitrationToolInput
+
+    def __init__(
+        self,
+        config: ReviewConfig,
+        findings_by_id: dict[str, RawFinding],
+        state: _State,
+    ) -> None:
+        self.description = _tool_description(config)
+        self._config = config
+        self._findings_by_id = findings_by_id
+        self._state = state
+
+    def _invalid_params(self, call: ToolCall, exc: ValidationError) -> ChatMessage:
+        reason = f"工具参数不合法: {exc.error_count()} 处错误"
+        self._state.failures.append(reason)
+        return ChatMessage(role="tool", content=reason, tool_call_id=call.id)
+
+    async def invoke(self, payload: ArbitrationToolInput) -> dict[str, Any]:
+        feedback = [
+            _apply_decision(decision, index, self._findings_by_id, self._state, self._config)
+            for index, decision in enumerate(payload.decisions)
+        ]
+        return {"results": feedback}
 
 
 async def arbitrate(
@@ -123,15 +140,14 @@ async def arbitrate(
     library = prompts if prompts is not None else PromptLibrary()
     prompt = library.render_arbitration(context, raw_findings, config)
     state = _State()
-    repo_tools = RepositoryTools(repository) if repository is not None else None
-    spec = _tool_spec(config)
-    tools: tuple[ToolSpec, ...] = (spec,) + (
-        repository_tool_specs() if repo_tools is not None else ()
-    )
+    findings_by_id = {finding.id: finding for finding in raw_findings}
+    tools: list[Tool] = [SubmitArbitrationTool(config, findings_by_id, state)]
+    if repository is not None:
+        tools.extend(repository_tools(repository))
+    registry = ToolRegistry(tools, label=_LABEL)
     messages: list[ChatMessage] = list(prompt.messages)
     usage = TokenUsage()
     timeout_reason = f"仲裁模型调用超过 {config.request_timeout_seconds}s 超时"
-    findings_by_id = {finding.id: finding for finding in raw_findings}
     for round_index in range(1, config.arbitration_max_rounds + 1):
         request = ModelRequest(
             model=config.model,
@@ -139,7 +155,7 @@ async def arbitrate(
             temperature=config.temperature,
             seed=config.seed,
             label=f"{_LABEL}:round-{round_index}",
-            tools=tools,
+            tools=registry.specs(),
         )
         try:
             async with asyncio.timeout(config.request_timeout_seconds):
@@ -156,93 +172,17 @@ async def arbitrate(
             input_tokens=result.input_tokens or 0, output_tokens=result.output_tokens or 0
         )
         if not result.tool_calls:
+            if result.finish_reason == "length":
+                state.failures.append("仲裁模型输出因长度限制被截断")
             break
         messages.append(
             ChatMessage(role="assistant", content=result.text, tool_calls=result.tool_calls)
         )
         for call in result.tool_calls:
-            messages.append(
-                await _execute_tool_call(call, findings_by_id, state, config, repo_tools)
-            )
+            if not registry.knows(call.name):
+                state.failures.append(f"未知工具: {call.name}")
+            messages.append(await registry.dispatch(call))
     return _finalize(raw_findings, state, usage, prompt.version)
-
-
-async def _execute_tool_call(
-    call: ToolCall,
-    findings_by_id: dict[str, RawFinding],
-    state: _State,
-    config: ReviewConfig,
-    repo_tools: RepositoryTools | None,
-) -> ChatMessage:
-    logger.info("tool_call", label=_LABEL, tool=call.name, arguments=call.arguments)
-    if repo_tools is not None and call.name in _REPO_TOOL_HANDLERS:
-        message = await _REPO_TOOL_HANDLERS[call.name](call, repo_tools)
-        logger.info("tool_result", label=_LABEL, tool=call.name, result=message.content)
-        return message
-    if call.name != _TOOL_NAME:
-        state.failures.append(f"未知工具: {call.name}")
-        result = f"未知工具: {call.name}"
-        logger.info("tool_result", label=_LABEL, tool=call.name, result=result)
-        return ChatMessage(role="tool", content=result, tool_call_id=call.id)
-    try:
-        payload = ArbitrationToolInput.model_validate_json(call.arguments)
-    except ValidationError as exc:
-        reason = f"工具参数不合法: {exc.error_count()} 处错误"
-        state.failures.append(reason)
-        logger.info("tool_result", label=_LABEL, tool=call.name, result=reason)
-        return ChatMessage(role="tool", content=reason, tool_call_id=call.id)
-    feedback = [
-        _apply_decision(decision, index, findings_by_id, state, config)
-        for index, decision in enumerate(payload.decisions)
-    ]
-    result = json.dumps({"results": feedback}, ensure_ascii=False)
-    logger.info("tool_result", label=_LABEL, tool=call.name, result=result)
-    return ChatMessage(role="tool", content=result, tool_call_id=call.id)
-
-
-async def _run_search_text(call: ToolCall, tools: RepositoryTools) -> ChatMessage:
-    try:
-        payload = SearchTextInput.model_validate_json(call.arguments)
-        hits = await tools.search_text(payload.query, glob=payload.glob)
-    except (ValidationError, ValueError) as exc:
-        return _tool_error(call, f"search_text 失败: {exc}")
-    content = json.dumps({"hits": [hit.model_dump() for hit in hits]}, ensure_ascii=False)
-    return ChatMessage(role="tool", content=content, tool_call_id=call.id)
-
-
-async def _run_locate_symbol(call: ToolCall, tools: RepositoryTools) -> ChatMessage:
-    try:
-        payload = SymbolTextInput.model_validate_json(call.arguments)
-        hits = await tools.locate_symbol(payload.name)
-    except (ValidationError, ValueError) as exc:
-        return _tool_error(call, f"locate_symbol 失败: {exc}")
-    content = json.dumps({"hits": [hit.model_dump() for hit in hits]}, ensure_ascii=False)
-    return ChatMessage(role="tool", content=content, tool_call_id=call.id)
-
-
-async def _run_read_lines(call: ToolCall, tools: RepositoryTools) -> ChatMessage:
-    try:
-        payload = ReadLinesInput.model_validate_json(call.arguments)
-        slice = await tools.read_lines(payload.path, payload.start_line, payload.end_line)
-    except (ValidationError, ValueError) as exc:
-        return _tool_error(call, f"read_lines 失败: {exc}")
-    content = json.dumps({"slice": slice.model_dump()}, ensure_ascii=False)
-    return ChatMessage(role="tool", content=content, tool_call_id=call.id)
-
-
-def _tool_error(call: ToolCall, reason: str) -> ChatMessage:
-    logger.info("tool_result", label=_LABEL, tool=call.name, result=reason)
-    return ChatMessage(role="tool", content=reason, tool_call_id=call.id)
-
-
-_REPO_TOOL_HANDLERS: dict[
-    str,
-    Callable[[ToolCall, RepositoryTools], Coroutine[Any, Any, ChatMessage]],
-] = {
-    "search_text": _run_search_text,
-    "locate_symbol": _run_locate_symbol,
-    "read_lines": _run_read_lines,
-}
 
 
 def _apply_decision(

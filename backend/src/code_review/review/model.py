@@ -38,6 +38,7 @@ class ModelResult(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     tool_calls: tuple[ToolCall, ...] = ()
+    finish_reason: str | None = None
 
 
 class ModelClient(Protocol):
@@ -112,12 +113,13 @@ class OpenAIModelClient:
             input_tokens=usage.prompt_tokens if usage is not None else None,
             output_tokens=usage.completion_tokens if usage is not None else None,
             tool_calls=tool_calls,
+            finish_reason=choice.finish_reason,
         )
         logger.info(
             "model_response",
             label=request.label,
             model=request.model,
-            finish_reason=choice.finish_reason,
+            finish_reason=result.finish_reason,
             reasoning=reasoning,
             content=result.text,
             input_tokens=result.input_tokens,

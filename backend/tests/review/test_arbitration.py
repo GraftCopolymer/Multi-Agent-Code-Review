@@ -261,6 +261,22 @@ async def test_unknown_tool_and_bad_arguments_are_call_failures(tmp_path: Path) 
     assert len(tool_results) == 2
 
 
+async def test_truncated_final_output_is_recorded_as_failure(tmp_path: Path) -> None:
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    steps = [ModelResult(text="部分思考", finish_reason="length")]
+    model = ScriptedModel(steps)
+
+    outcome = await arbitrate(
+        findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
+    )
+
+    assert any("截断" in failure for failure in outcome.failures)
+    assert len(model.requests) == 1
+
+
 async def test_review_config_requires_positive_rounds() -> None:
     with pytest.raises(ValidationError):
         ReviewConfig(model="test-model", arbitration_max_rounds=0)
