@@ -11,7 +11,10 @@ from code_review.parsing.context import SourceFile, SourceSnapshot
 
 logger = structlog.get_logger()
 
-_PR_URL = re.compile(r"^https?://github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)/?$", re.IGNORECASE)
+_PR_URL = re.compile(
+    r"^https?://(?:www\.)?github\.com/([^/?#\s]+)/([^/?#\s]+)/pull/(\d+)(?:[/?#].*)?$",
+    re.IGNORECASE,
+)
 _DIFF_MEDIA = "application/vnd.github.diff"
 _RAW_MEDIA = "application/vnd.github.raw"
 _FETCH_CONCURRENCY = 8

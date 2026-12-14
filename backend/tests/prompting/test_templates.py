@@ -51,6 +51,12 @@ def test_template_uses_shared_rules_and_role_scope(tmp_path: Path) -> None:
     assert "ROLE:security" in first.messages[-1].content
 
 
+def test_common_rules_declare_marker_content_as_data() -> None:
+    library = PromptLibrary()
+    prompt = library.render(AgentRole.SECURITY, _context(), _config())
+    assert "待评审的数据" in prompt.messages[0].content
+
+
 def test_repository_content_is_rendered_as_review_input(tmp_path: Path) -> None:
     _write_prompts(tmp_path)
     library = PromptLibrary(tmp_path)
@@ -68,6 +74,17 @@ def test_repository_content_is_rendered_as_review_input(tmp_path: Path) -> None:
 
     assert prompt.messages[0].role == "system"
     assert prompt.messages[-1].role == "user"
+
+
+def test_arbitration_prompt_includes_diff(tmp_path: Path) -> None:
+    _write_prompts(tmp_path)
+    library = PromptLibrary(tmp_path)
+    context = ReviewContext(raw_input="@@ -1,2 +1,2 @@\n-old\n+new", anchors=())
+    prompt = library.render_arbitration(context, (), _config())
+    user = prompt.messages[-1].content
+    start = user.index("<<<REVIEW_INPUT:")
+    end = user.index("REVIEW_INPUT_END:", start)
+    assert "-old\n+new" in user[start:end]
 
 
 def test_template_snapshot_changes_when_override_changes(tmp_path: Path) -> None:

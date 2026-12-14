@@ -128,6 +128,9 @@ def _render_arbitration_user(
         "## 仲裁角色\n（使用 submit_arbitration 工具提交裁决）",
         f"## 本次侧重点\n{config.focus or '无'}",
         "## 待裁决意见（按文件聚类，组内按严重程度排序）\n" + ("\n".join(lines) or "无"),
+        "## 待评审输入\n<<<REVIEW_INPUT:{nonce}\n".replace("{nonce}", nonce)
+        + context.raw_input
+        + f"\nREVIEW_INPUT_END:{nonce}",
         "## 相关上下文\n" + (_render_blocks(context, nonce) or "无"),
     ]
     return "\n\n".join(sections)

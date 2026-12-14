@@ -45,11 +45,19 @@ class ArbitrationToolInput(BaseModel):
     decisions: tuple[DecisionInput, ...] = Field(min_length=1)
 
 
+class RejectedDecision(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    decision_index: int
+    reason: str
+
+
 class ArbitrationOutcome(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     decisions: tuple[ArbitrationDecision, ...] = ()
     failures: tuple[str, ...] = ()
+    rejected_decisions: tuple[RejectedDecision, ...] = ()
     final_findings: tuple[FinalFinding, ...] = ()
     usage: TokenUsage = TokenUsage()
     prompt_version: str | None = None
@@ -66,6 +74,7 @@ class _State:
     def __init__(self) -> None:
         self.decisions: list[ArbitrationDecision] = []
         self.failures: list[str] = []
+        self.rejected: list[RejectedDecision] = []
         self.claimed: set[str] = set()
         self.dismissed: set[str] = set()
         self.linked: dict[str, list[str]] = {}
@@ -147,7 +156,9 @@ def _execute_tool_call(
     logger.info("tool_call", label=_LABEL, tool=call.name, arguments=call.arguments)
     if call.name != _TOOL_NAME:
         state.failures.append(f"未知工具: {call.name}")
-        return ChatMessage(role="tool", content=f"未知工具: {call.name}", tool_call_id=call.id)
+        result = f"未知工具: {call.name}"
+        logger.info("tool_result", label=_LABEL, tool=call.name, result=result)
+        return ChatMessage(role="tool", content=result, tool_call_id=call.id)
     try:
         payload = ArbitrationToolInput.model_validate_json(call.arguments)
     except ValidationError as exc:
@@ -175,7 +186,8 @@ def _apply_decision(
     outcome: dict[str, str] = {"decision_index": str(index)}
 
     def reject(reason: str) -> dict[str, str]:
-        state.failures.append(f"第 {index + 1} 条裁决被拒绝: {reason}")
+        # 被拒的裁决是模型的过程性纠错（反馈后可重试），不算调用级失败
+        state.rejected.append(RejectedDecision(decision_index=index, reason=reason))
         outcome["rejected_reason"] = reason
         return outcome
 
@@ -305,6 +317,7 @@ def _finalize(
     return ArbitrationOutcome(
         decisions=tuple(state.decisions),
         failures=tuple(state.failures) + failures,
+        rejected_decisions=tuple(state.rejected),
         final_findings=tuple(numbered),
         usage=usage,
         prompt_version=prompt_version,

@@ -208,7 +208,7 @@ async def test_dismiss_removes_finding(tmp_path: Path) -> None:
     assert len(outcome.final_findings) == 2
 
 
-async def test_invalid_reference_rejected_with_feedback(tmp_path: Path) -> None:
+async def test_invalid_reference_is_a_correction_not_a_failure(tmp_path: Path) -> None:
     findings = (
         _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
         _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
@@ -222,11 +222,50 @@ async def test_invalid_reference_rejected_with_feedback(tmp_path: Path) -> None:
         findings, _context(), ReviewConfig(model="test-model"), model, prompts=_library(tmp_path)
     )
 
-    assert any("ghost-1" in failure for failure in outcome.failures)
+    assert outcome.failures == ()
+    assert [rejected.reason for rejected in outcome.rejected_decisions] == [
+        "引用未知意见 ID: ghost-1"
+    ]
     tool_messages = [message for message in model.requests[1].messages if message.role == "tool"]
     assert any("ghost-1" in message.content for message in tool_messages)
     sources = {source for finding in outcome.final_findings for source in finding.source_ids}
     assert sources == {"security-1", "logic_boundary-1"}
+
+
+async def test_unknown_tool_and_bad_arguments_are_call_failures(tmp_path: Path) -> None:
+    from structlog.testing import capture_logs
+
+    findings = (
+        _finding("security-1", AgentRole.SECURITY, Severity.HIGH, line=2),
+        _finding("logic_boundary-1", AgentRole.LOGIC_BOUNDARY, Severity.HIGH, line=2),
+    )
+    steps = [
+        ModelResult(
+            text="",
+            tool_calls=(
+                ToolCall(id="call-1", name="not_a_tool", arguments="{}"),
+                ToolCall(id="call-2", name="submit_arbitration", arguments="not json"),
+            ),
+        ),
+        ModelResult(text="done"),
+    ]
+    model = ScriptedModel(steps)
+    config = ReviewConfig(model="test-model")
+
+    with capture_logs() as logs:
+        outcome = await arbitrate(
+            findings, _context(), config, model, prompts=_library(tmp_path)
+        )
+
+    assert any("未知工具" in failure for failure in outcome.failures)
+    assert any("工具参数不合法" in failure for failure in outcome.failures)
+    tool_results = [event for event in logs if event.get("event") == "tool_result"]
+    assert len(tool_results) == 2
+
+
+async def test_review_config_requires_positive_rounds() -> None:
+    with pytest.raises(ValidationError):
+        ReviewConfig(model="test-model", arbitration_max_rounds=0)
 
 
 async def test_resolve_without_final_needs_review(tmp_path: Path) -> None:
@@ -297,7 +336,10 @@ async def test_duplicate_claim_is_rejected(tmp_path: Path) -> None:
     )
 
     assert len(outcome.decisions) == 1
-    assert any("已被其他裁决处理" in failure for failure in outcome.failures)
+    assert outcome.failures == ()
+    assert [rejected.reason for rejected in outcome.rejected_decisions] == [
+        "意见已被其他裁决处理: logic_boundary-1"
+    ]
     assert len(outcome.final_findings) == 2
 
 
@@ -329,7 +371,7 @@ async def test_merge_disabled_rejects_merge(tmp_path: Path) -> None:
         findings, _context(), config, ScriptedModel(steps), prompts=_library(tmp_path)
     )
 
-    assert any("语义去重已关闭" in failure for failure in outcome.failures)
+    assert any("语义去重已关闭" in rejected.reason for rejected in outcome.rejected_decisions)
     assert len(outcome.final_findings) == 2
 
 

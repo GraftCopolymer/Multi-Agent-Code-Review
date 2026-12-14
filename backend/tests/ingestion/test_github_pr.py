@@ -19,6 +19,21 @@ from code_review.ingestion.github import (
     snapshot_from_pr,
 )
 
+
+def test_pr_url_accepts_common_variants() -> None:
+    expected = PullRequestRef(owner="pallets", repo="flask", number=5918)
+    for url in (
+        "https://github.com/pallets/flask/pull/5918/files",
+        "https://github.com/pallets/flask/pull/5918/commits",
+        "https://github.com/pallets/flask/pull/5918?diff=split",
+        "https://github.com/pallets/flask/pull/5918#discussion_r1",
+        "https://www.github.com/pallets/flask/pull/5918",
+        "http://github.com/pallets/flask/pull/5918",
+    ):
+        assert parse_pr_url(url) == expected, url
+    with pytest.raises(ValueError):
+        parse_pr_url("https://gitlab.com/pallets/flask/pull/5918")
+
 API_BASE = "https://api.github.test"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 REF = PullRequestRef(owner="octocat", repo="demo", number=1347)

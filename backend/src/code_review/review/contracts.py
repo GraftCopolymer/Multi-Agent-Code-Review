@@ -192,7 +192,7 @@ class ReviewConfig(BaseModel):
     max_context_bytes: int = 24_000
     dedup_enabled: bool = True
     arbitration_enabled: bool = True
-    arbitration_max_rounds: int = 3
+    arbitration_max_rounds: int = Field(default=3, ge=1)
     request_timeout_seconds: float = 7_200.0
     low_severity_green_limit: int = 3
 
