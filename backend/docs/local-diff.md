@@ -80,3 +80,24 @@ git diff --no-color --find-renames "$merge_base" "$head_sha"
 - GitHub diff 文本方案可作为小 PR 的快速路径保留，或整体切换；切换前需用同一 PR 对比两种来源的 diff 输出一致性（建议在实现时用 fixture 固化）。
 - 现有 diff 解析器（`ingestion/diff.py`）不受影响：本地 `git diff` 产出的仍是 unified diff。
 - 私有仓库：无 blob 克隆与 fetch 走同一凭证注入通道（`prepare_repository` 现方案）。
+
+## 待办
+
+### 超长 diff 文本无输入上限（未实现）
+
+**现状**：`snapshot.raw_input` 承载 GitHub diff 全文，原样进入 `ReviewContext` 并被模板嵌入每份提示词；`max_context_bytes` 只约束文件块与语法块等**补充上下文**，最主要的 token 消耗源不受任何预算控制。四个评审 Agent 加仲裁，同一份 diff 嵌入 5 份提示词。
+
+**后果**：
+
+- diff 超出模型上下文窗口（如 2MB 文本对 128K token 窗口）→ API 返回 400 → 四个 Agent 全部失败 → `state=failed`，整单报废；
+- 未超窗口但很大时（数百 KB），单次评审输入成本与延迟线性放大，长上下文下模型细节注意力下降；
+- 实验维度：B/C 组的成本、延迟、失败率随 PR 大小剧烈波动，而任务快照中没有"输入规模"与"是否截断"变量，指标差异无法归因到机制。
+
+**修复方向**（实现时按此执行）：
+
+1. 给 `raw_input` 设显式字节预算（进 `ReviewConfig`），超限按 hunk 粒度取舍：丢弃纯上下文行、保留 ±N 行，预算耗尽后整段 hunk 丢弃；
+2. 截断必须在快照（`config_snapshot`）与 `ReviewResult` 中标注"输入已截断及保留比例"，报告"覆盖范围"同步醒目展示；
+3. 实际输入字节数记入 `ReviewResult`（与 token 用量并列为开销指标）；
+4. 与任务 9 上传文件路径的"按配置控制输入大小"同口径实现。
+
+**与本地检出方案的关系**：迁移到本地 `git diff` 后，hunk 级取舍可以直接在本地计算（无需依赖 GitHub 渲染的文本），也可以配合"超预算文件走仓库浏览工具查证"的策略，避免为节省提示词体积而丢失关键证据。
