@@ -38,6 +38,15 @@ def render_markdown(task: ReviewTask, result: ReviewResult) -> str:
         f"- 成功维度: {_join_roles(result.coverage.succeeded)}",
         f"- 失败维度: {_render_failures(result)}",
         *_input_coverage_lines(result.coverage),
+        *(
+            [
+                "- **输入已截断: 保留 "
+                f"{round(result.input_ratio * 100)}%（{result.input_bytes} 字节 / "
+                f"预算 {result.input_budget} 字节）**"
+            ]
+            if result.input_truncated
+            else []
+        ),
         "",
         "## 最终问题",
         "",

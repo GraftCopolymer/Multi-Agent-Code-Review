@@ -10,9 +10,11 @@ from code_review.review.contracts import (
     Coverage,
     FinalFinding,
     FindingLocation,
+    ReviewConfig,
     Severity,
 )
 from code_review.review.engine import build_conclusion, build_coverage
+from code_review.review.model import ModelRequest, ModelResult
 
 
 def _changed_file(path: str) -> ChangedFile:
@@ -75,6 +77,25 @@ def test_build_coverage_flags_declared_vs_diff_mismatch() -> None:
     assert coverage.input_complete is False
     assert coverage.input_files_declared == 4
     assert coverage.input_files_in_diff == 2
+
+
+async def test_engine_applies_input_budget_and_records_metrics() -> None:
+    from code_review.review.engine import ReviewEngine
+
+    class EmptyModel:
+        async def complete(self, request: ModelRequest) -> ModelResult:
+            return ModelResult(text="")
+
+    big_raw = "diff --git a/f.py b/f.py\n" + "".join(f" ctx {n}\n" for n in range(3000))
+    snapshot = _snapshot(raw_input=big_raw)
+    config = ReviewConfig(model="test-model", max_input_bytes=2_000, use_tree_sitter=False)
+
+    result = await ReviewEngine(EmptyModel()).review(snapshot, config)
+
+    assert result.input_truncated is True
+    assert result.input_bytes <= 2_000
+    assert result.input_ratio < 1.0
+    assert result.state == "failed"  # 无 Agent 产出时的既有行为，仅关注预算字段
 
 
 def test_build_coverage_passes_when_counts_match() -> None:

@@ -131,3 +131,14 @@ def test_input_coverage_is_rendered() -> None:
 
     non_pr = render_markdown(_task(), _result())
     assert "输入完整性" not in non_pr
+
+
+def test_truncated_input_is_prominently_rendered() -> None:
+    result = _result(
+        input_truncated=True, input_bytes=65_000, input_budget=200_000, input_ratio=0.33
+    )
+    report = render_markdown(_task(), result)
+    assert "输入已截断: 保留 33%（65000 字节 / 预算 200000 字节）" in report
+
+    untouched = render_markdown(_task(), _result())
+    assert "输入已截断" not in untouched

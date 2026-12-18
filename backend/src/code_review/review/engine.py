@@ -1,5 +1,6 @@
 from typing import Literal
 
+from code_review.ingestion.diff import truncate_diff
 from code_review.parsing.context import SourceSnapshot, build_context
 from code_review.prompting.templates import PromptLibrary
 from code_review.review.agents import run_agents
@@ -24,6 +25,15 @@ class ReviewEngine:
         self._prompts = prompts
 
     async def review(self, snapshot: SourceSnapshot, config: ReviewConfig) -> ReviewResult:
+        budgeted, truncated = truncate_diff(
+            snapshot.raw_input,
+            max_bytes=config.max_input_bytes,
+            context_lines=config.input_context_lines,
+        )
+        original_bytes = len(snapshot.raw_input.encode())
+        actual_bytes = len(budgeted.encode())
+        if truncated:
+            snapshot = snapshot.model_copy(update={"raw_input": budgeted})
         context = build_context(
             snapshot,
             use_tree_sitter=config.use_tree_sitter,
@@ -47,6 +57,10 @@ class ReviewEngine:
             state=_result_state(batch),
             version=snapshot.version,
             merge_base=snapshot.merge_base_sha,
+            input_bytes=actual_bytes,
+            input_budget=config.max_input_bytes,
+            input_truncated=truncated,
+            input_ratio=round(actual_bytes / original_bytes, 4) if original_bytes else 1.0,
             raw_findings=batch.raw_findings,
             arbitration=outcome.decisions,
             arbitration_failures=outcome.failures,

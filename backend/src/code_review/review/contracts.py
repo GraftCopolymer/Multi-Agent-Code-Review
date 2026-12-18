@@ -190,6 +190,8 @@ class ReviewConfig(BaseModel):
     seed: int | None = None
     use_tree_sitter: bool = True
     max_context_bytes: int = 24_000
+    max_input_bytes: int = 200_000
+    input_context_lines: int = Field(default=3, ge=0)
     dedup_enabled: bool = True
     arbitration_enabled: bool = True
     arbitration_max_rounds: int = Field(default=10, ge=1)
@@ -263,6 +265,10 @@ class ReviewResult(BaseModel):
     state: Literal["completed", "partial", "failed"]
     version: str
     merge_base: str | None = None
+    input_bytes: int = 0
+    input_budget: int = 0
+    input_truncated: bool = False
+    input_ratio: float = 1.0
     raw_findings: tuple[RawFinding, ...] = ()
     arbitration: tuple[ArbitrationDecision, ...] = ()
     arbitration_failures: tuple[str, ...] = ()
