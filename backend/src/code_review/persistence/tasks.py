@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import JSON, CursorResult, String, Update, Uuid, case, update
+from sqlalchemy import JSON, CursorResult, String, Update, Uuid, case, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -42,6 +42,7 @@ class ReviewTaskRecord(Base):
     target_object_key: Mapped[str] = mapped_column(String(512), nullable=False)
     target_version: Mapped[str] = mapped_column(String(128), nullable=False)
     config_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    input_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
@@ -58,6 +59,7 @@ def _to_record(task: ReviewTask) -> ReviewTaskRecord:
         target_object_key=task.target.object_key,
         target_version=task.target.version,
         config_snapshot=task.config_snapshot,
+        input_json=task.input_json,
         state=task.state.value,
         started_at=task.started_at,
         ended_at=task.ended_at,
@@ -77,6 +79,7 @@ def _to_model(record: ReviewTaskRecord) -> ReviewTask:
             version=record.target_version,
         ),
         config_snapshot=record.config_snapshot,
+        input_json=record.input_json,
         state=TaskState(record.state),
         started_at=record.started_at,
         ended_at=record.ended_at,
@@ -120,6 +123,7 @@ class TaskStore:
             source=draft.source,
             target=draft.target,
             config_snapshot=draft.config_snapshot,
+            input_json=draft.input_json,
             state=TaskState.QUEUED,
             started_at=None,
             ended_at=None,
@@ -135,6 +139,79 @@ class TaskStore:
             if record is None:
                 return None
             return _to_model(record)
+
+    async def update_target(self, task_id: UUID, *, version: str) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(ReviewTaskRecord)
+                .where(ReviewTaskRecord.id == task_id)
+                .values(target_version=version)
+            )
+            await session.commit()
+
+    async def list_by_project(self, project_id: UUID) -> list[ReviewTask]:
+        async with self._sessionmaker() as session:
+            records = (
+                (
+                    await session.execute(
+                        select(ReviewTaskRecord)
+                        .where(ReviewTaskRecord.project_id == project_id)
+                        .order_by(ReviewTaskRecord.id.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        return [_to_model(record) for record in records]
+
+    async def list_by_user(self, user_id: UUID) -> list[ReviewTask]:
+        async with self._sessionmaker() as session:
+            records = (
+                (
+                    await session.execute(
+                        select(ReviewTaskRecord)
+                        .where(
+                            ReviewTaskRecord.requested_by == user_id,
+                            ReviewTaskRecord.project_id.is_(None),
+                        )
+                        .order_by(ReviewTaskRecord.id.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        return [_to_model(record) for record in records]
+
+    async def next_queued(self) -> ReviewTask | None:
+        async with self._sessionmaker() as session:
+            record = (
+                await session.execute(
+                    select(ReviewTaskRecord)
+                    .where(ReviewTaskRecord.state == TaskState.QUEUED.value)
+                    .order_by(ReviewTaskRecord.id)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        return _to_model(record) if record is not None else None
+
+    async def mark_interrupted(self) -> int:
+        """进程重启恢复：运行中的任务标记为中断失败。"""
+        async with self._sessionmaker() as session:
+            result = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(ReviewTaskRecord)
+                    .where(ReviewTaskRecord.state == TaskState.RUNNING.value)
+                    .values(state=TaskState.FAILED.value, ended_at=utcnow())
+                ),
+            )
+            await session.commit()
+            return cast("int", result.rowcount)
+
+    async def delete(self, task_id: UUID) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(delete(ReviewTaskRecord).where(ReviewTaskRecord.id == task_id))
+            await session.commit()
 
     async def transition(self, task_id: UUID, expected: TaskState, next: TaskState) -> bool:
         if expected in TERMINAL_STATES:

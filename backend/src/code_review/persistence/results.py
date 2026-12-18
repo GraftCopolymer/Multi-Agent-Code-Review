@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import JSON, CursorResult, String, Uuid
+from sqlalchemy import JSON, CursorResult, String, Uuid, delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,6 +35,13 @@ class ResultStore:
     ) -> None:
         self._sessionmaker = sessionmaker
         self._clock = clock
+
+    async def delete(self, task_id: UUID) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(
+                delete(ReviewResultRecord).where(ReviewResultRecord.task_id == task_id)
+            )
+            await session.commit()
 
     async def save(self, task_id: UUID, result: ReviewResult) -> None:
         async with self._sessionmaker() as session:

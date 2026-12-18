@@ -1,5 +1,7 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import structlog
@@ -8,7 +10,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from code_review.api.auth import bearer_user, build_auth_router
+from code_review.api.events import build_events_router
 from code_review.api.projects import build_invites_router, build_projects_router
+from code_review.api.reviews import build_reviews_router
 from code_review.auth.mail import MailSender, build_mail_sender
 from code_review.auth.service import (
     AuthError,
@@ -17,6 +21,11 @@ from code_review.auth.service import (
     InvalidCredentialsError,
 )
 from code_review.core.env import Settings, load_settings
+from code_review.ingestion.github import GitHubClient
+from code_review.ingestion.uploads import UploadStore
+from code_review.persistence.events import EventStore
+from code_review.persistence.results import ResultStore
+from code_review.persistence.tasks import TaskStore
 from code_review.projects.access import ProjectAccessError
 from code_review.projects.credentials import (
     RepositoryAccessError,
@@ -29,8 +38,31 @@ from code_review.projects.service import (
     ProjectNotFoundError,
     ProjectService,
 )
+from code_review.review.engine import ReviewEngine
+from code_review.review.model import OpenAIModelClient
+from code_review.review.service import (
+    ReviewService,
+    SnapshotBuilder,
+)
+from code_review.review.worker import ReviewWorker
 
 logger = structlog.get_logger()
+
+
+def _build_snapshots(
+    *, uploads: UploadStore, checkout_root: Path, github_token: str | None
+) -> SnapshotBuilder:
+    headers = {"Authorization": f"Bearer {github_token}"} if github_token else {}
+
+    def factory() -> GitHubClient:
+        return GitHubClient(httpx.AsyncClient(headers=headers, timeout=30.0, follow_redirects=True))
+
+    return SnapshotBuilder(
+        uploads=uploads,
+        github_client_factory=factory,
+        checkout_root=checkout_root,
+        github_token=github_token,
+    )
 
 
 def create_app(
@@ -39,6 +71,8 @@ def create_app(
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
     mail: MailSender | None = None,
     repository_verifier: RepositoryVerifier | None = None,
+    review_engine: ReviewEngine | None = None,
+    run_worker_loop: bool = False,
 ) -> FastAPI:
     engine = None
     if sessionmaker is None:
@@ -47,7 +81,12 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        worker_task: asyncio.Task | None = None
+        if run_worker_loop and app.state.review_worker is not None:
+            worker_task = asyncio.create_task(app.state.review_worker.run_forever())
         yield
+        if worker_task is not None:
+            worker_task.cancel()
         if engine is not None:
             await engine.dispose()
         if own_verifier is not None:
@@ -80,10 +119,47 @@ def create_app(
         fernet_key=settings.repo_credential_key.get_secret_value(),
         verifier=verifier,
     )
+    tasks = TaskStore(sessionmaker)
+    results = ResultStore(sessionmaker)
+    events = EventStore(sessionmaker)
+    uploads = UploadStore(Path("runtime/uploads"), max_bytes=settings.max_upload_bytes)
+    github_token = settings.github_token.get_secret_value() or None
+    snapshots = _build_snapshots(
+        uploads=uploads,
+        checkout_root=Path("runtime/repos/reviews"),
+        github_token=github_token,
+    )
+    review_service = ReviewService(
+        sessionmaker,
+        tasks=tasks,
+        results=results,
+        events=events,
+        projects=projects,
+        uploads=uploads,
+        snapshot_builder=snapshots,
+        model_name=settings.llm_model_name,
+        github_token=github_token,
+    )
+    worker = ReviewWorker(
+        tasks=tasks,
+        results=results,
+        events=events,
+        service=review_service,
+        engine=review_engine,
+        canceller=review_service.cancels,
+    )
+    app.state.mail = mail
+    app.state.tasks = tasks
+    app.state.events = events
+    app.state.review_service = review_service
+    app.state.review_worker = worker
+    app.state.uploads = uploads
     current_user = bearer_user(auth)
     app.include_router(build_auth_router(auth))
     app.include_router(build_projects_router(projects, current_user))
     app.include_router(build_invites_router(projects, current_user))
+    app.include_router(build_reviews_router(review_service, current_user, uploads))
+    app.include_router(build_events_router(review_service, events, current_user))
 
     @app.exception_handler(AuthError)
     async def auth_error_handler(_: Request, exc: AuthError) -> JSONResponse:
@@ -121,4 +197,15 @@ def create_app(
 
 
 def build_app() -> FastAPI:
-    return create_app(load_settings())
+    settings = load_settings()
+    from openai import AsyncOpenAI
+
+    engine = ReviewEngine(
+        OpenAIModelClient(
+            AsyncOpenAI(
+                api_key=settings.llm_api_key.get_secret_value(),
+                base_url=settings.llm_base_url,
+            )
+        )
+    )
+    return create_app(settings, review_engine=engine, run_worker_loop=True)

@@ -36,6 +36,7 @@ class ReviewDraft(BaseModel):
     source: str
     target: ReviewTarget
     config_snapshot: dict[str, Any]
+    input_json: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _validate_owner(self) -> "ReviewDraft":
@@ -52,6 +53,7 @@ class ReviewTask(BaseModel):
     source: str
     target: ReviewTarget
     config_snapshot: dict[str, Any]
+    input_json: dict[str, Any] | None = None
     state: TaskState
     started_at: datetime | None
     ended_at: datetime | None

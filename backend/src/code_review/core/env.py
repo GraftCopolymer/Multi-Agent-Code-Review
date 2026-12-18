@@ -23,6 +23,8 @@ class Settings(BaseModel):
     smtp_password: SecretStr = SecretStr("")
     smtp_from: str = ""
     repo_credential_key: SecretStr = SecretStr("")
+    github_token: SecretStr = SecretStr("")
+    max_upload_bytes: int = 512_000
 
 
 class _EnvValues(BaseSettings):
@@ -42,6 +44,8 @@ class _EnvValues(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str | None = None
     repo_credential_key: str | None = None
+    github_token: str | None = None
+    max_upload_bytes: int | None = None
 
     model_config = _ENV_CONFIG
 
@@ -88,6 +92,8 @@ def load_settings() -> Settings:
         smtp_password=SecretStr(values.smtp_password or ""),
         smtp_from=(values.smtp_from or "").strip(),
         repo_credential_key=SecretStr((values.repo_credential_key or "").strip()),
+        github_token=SecretStr((values.github_token or "").strip()),
+        max_upload_bytes=_optional(values.max_upload_bytes, 512_000),
     )
 
 
