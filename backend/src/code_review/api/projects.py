@@ -1,0 +1,234 @@
+"""项目 API：项目列表与设置、成员管理、邀请与仓库配置。"""
+
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from code_review.auth.service import User
+from code_review.projects.access import ProjectRole
+from code_review.projects.credentials import RepoCredential, RepositoryRef
+from code_review.projects.service import ProjectConfig, ProjectDetail, ProjectService
+
+
+class ProjectOut(BaseModel):
+    id: str
+    name: str
+    role: str
+    created_at: str
+
+
+class RepositoryOut(BaseModel):
+    owner: str
+    repo: str
+    default_branch: str
+
+
+class ProjectDetailOut(BaseModel):
+    id: str
+    name: str
+    role: str
+    created_at: str
+    config: ProjectConfig
+    repository: RepositoryOut | None
+
+
+class CreateProjectRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class ProjectConfigRequest(ProjectConfig):
+    pass
+
+
+class RepositoryRefRequest(BaseModel):
+    owner: str = Field(min_length=1, max_length=255)
+    repo: str = Field(min_length=1, max_length=255)
+
+
+class RepositoryCredentialsRequest(BaseModel):
+    token: str = Field(default="", max_length=512)
+
+
+class SaveRepositoryRequest(BaseModel):
+    repository: RepositoryRefRequest
+    credentials: RepositoryCredentialsRequest
+
+
+class InviteRequest(BaseModel):
+    role: Literal["admin", "member"]
+    ttl_days: int = Field(default=7, ge=1, le=30)
+
+
+class InviteCreatedResponse(BaseModel):
+    token: str
+
+
+class RedeemRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=128)
+
+
+class RoleChangeRequest(BaseModel):
+    role: Literal["admin", "member"]
+
+
+class StatusResponse(BaseModel):
+    status: str
+
+
+def _project_out(detail: ProjectDetail) -> ProjectDetailOut:
+    return ProjectDetailOut(
+        id=str(detail.id),
+        name=detail.name,
+        role=detail.role.value,
+        created_at=detail.created_at.isoformat(),
+        config=detail.config,
+        repository=RepositoryOut(
+            owner=detail.repository.owner,
+            repo=detail.repository.repo,
+            default_branch=detail.repository.default_branch,
+        )
+        if detail.repository is not None
+        else None,
+    )
+
+
+def build_projects_router(
+    projects: ProjectService,
+    current_user: Callable[[None], Awaitable[User]],
+) -> APIRouter:
+    user_dep = Annotated[User, Depends(current_user)]
+    router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+    @router.post("", response_model=ProjectDetailOut)
+    async def create_project(
+        payload: CreateProjectRequest, user: user_dep
+    ) -> ProjectDetailOut:
+        project = await projects.create(user, payload.name)
+        detail = await projects.get(user.id, project.id)
+        return _project_out(detail)
+
+    @router.get("", response_model=list[ProjectOut])
+    async def list_projects(user: user_dep) -> list[ProjectOut]:
+        summaries = await projects.list_for_user(user.id)
+        return [
+            ProjectOut(
+                id=str(summary.id),
+                name=summary.name,
+                role=summary.role.value,
+                created_at=summary.created_at.isoformat(),
+            )
+            for summary in summaries
+        ]
+
+    @router.get("/{project_id}", response_model=ProjectDetailOut)
+    async def get_project(project_id: UUID, user: user_dep) -> ProjectDetailOut:
+        return _project_out(await projects.get(user.id, project_id))
+
+    @router.patch("/{project_id}/config", response_model=ProjectDetailOut)
+    async def update_config(
+        project_id: UUID,
+        payload: ProjectConfigRequest,
+        user: user_dep,
+    ) -> ProjectDetailOut:
+        await projects.update_config(
+            user.id, project_id, ProjectConfig.model_validate(payload.model_dump())
+        )
+        return _project_out(await projects.get(user.id, project_id))
+
+    @router.post("/{project_id}/repository/verify", response_model=RepositoryOut)
+    async def verify_repository(
+        project_id: UUID,
+        payload: SaveRepositoryRequest,
+        user: user_dep,
+    ) -> RepositoryOut:
+        link = await projects.verify_repository(
+            user.id,
+            project_id,
+            RepositoryRef.model_validate(payload.repository.model_dump()),
+            RepoCredential.model_validate(payload.credentials.model_dump()),
+        )
+        return RepositoryOut(
+            owner=link.owner, repo=link.repo, default_branch=link.default_branch
+        )
+
+    @router.put("/{project_id}/repository", response_model=RepositoryOut)
+    async def save_repository(
+        project_id: UUID,
+        payload: SaveRepositoryRequest,
+        user: user_dep,
+    ) -> RepositoryOut:
+        link = await projects.save_repository(
+            user.id,
+            project_id,
+            RepositoryRef.model_validate(payload.repository.model_dump()),
+            RepoCredential.model_validate(payload.credentials.model_dump()),
+        )
+        return RepositoryOut(
+            owner=link.owner, repo=link.repo, default_branch=link.default_branch
+        )
+
+    @router.get("/{project_id}/members")
+    async def list_members(project_id: UUID, user: user_dep) -> list[dict]:
+        members = await projects.list_members(user.id, project_id)
+        return [
+            {
+                "user_id": str(member.user_id),
+                "username": member.username,
+                "email": member.email,
+                "role": member.role.value,
+            }
+            for member in members
+        ]
+
+    @router.delete("/{project_id}/members/{user_id}", response_model=StatusResponse)
+    async def remove_member(
+        project_id: UUID, user_id: UUID, user: user_dep
+    ) -> StatusResponse:
+        await projects.remove_member(user.id, project_id, user_id)
+        return StatusResponse(status="removed")
+
+    @router.patch("/{project_id}/members/{user_id}", response_model=StatusResponse)
+    async def change_role(
+        project_id: UUID,
+        user_id: UUID,
+        payload: RoleChangeRequest,
+        user: user_dep,
+    ) -> StatusResponse:
+        await projects.change_role(user.id, project_id, user_id, ProjectRole(payload.role))
+        return StatusResponse(status="updated")
+
+    @router.post("/{project_id}/invites", response_model=InviteCreatedResponse)
+    async def create_invite(
+        project_id: UUID, payload: InviteRequest, user: user_dep
+    ) -> InviteCreatedResponse:
+        token = await projects.create_invite(
+            user.id, project_id, ProjectRole(payload.role), ttl_days=payload.ttl_days
+        )
+        return InviteCreatedResponse(token=token)
+
+    @router.delete("/{project_id}", response_model=StatusResponse)
+    async def delete_project(project_id: UUID, user: user_dep) -> StatusResponse:
+        await projects.delete_project(user.id, project_id)
+        return StatusResponse(status="deleted")
+
+    return router
+
+
+def build_invites_router(
+    projects: ProjectService,
+    current_user: Callable[[None], Awaitable[User]],
+) -> APIRouter:
+    router = APIRouter(prefix="/api/invites", tags=["invites"])
+    user_dep = Annotated[User, Depends(current_user)]
+
+    @router.post("/redeem")
+    async def redeem(
+        payload: RedeemRequest, user: user_dep
+    ) -> dict[str, str]:
+        membership = await projects.redeem_invite(payload.token, user)
+        return {"project_id": str(membership.project_id), "role": membership.role.value}
+
+    return router
