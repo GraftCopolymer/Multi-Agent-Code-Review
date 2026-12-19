@@ -1,0 +1,50 @@
+# 前端 API 补全决策记录
+
+> 2026-12-19 需求澄清（两轮）定稿。目标：`code/frontend/` 开工前把 API 面一次定稿，联调期不再改协议。文档要求：全部端点补中文 `summary`，Swagger UI（`/docs`）完整可用；路由一律 `async def`（驱动全异步，禁止 async 内阻塞 I/O）；`response_model` + 返回类型标注齐全。
+
+## 澄清决策
+
+| # | 决策 |
+| --- | --- |
+| Q1 | 新增 `GET /api/reviews/{task_id}/result`：完整结构化评审结果，字段即 `ReviewResult` 契约；`TaskDetailOut` 扩展 `trigger/project_id/started_at/ended_at`。无结果返回 404 |
+| Q2 | 文件内容**按需拉取**：result 响应剔除文件正文与 diff 文本（载荷控制），`GET files?path=` 按需取单文件 |
+| Q3 | `GET /api/reviews/{task_id}/diff` **必须做**（前端需要 diff 视图）：返回评审实际使用的 diff 文本（截断后三点 diff，`text/plain`） |
+| Q4 | 任务列表**分页必做**：`limit`（默认 50，上限 200）+ `offset`，响应 `{items, total}`；`review_tasks` 补 `created_at` 列（迁移 0009，存量回填 `started_at`），按创建时间倒序。schedule_runs / webhook deliveries 本轮不分页 |
+| Q5 | 发起人姓名：前端用成员列表自行映射 UUID→username，系统触发任务显示"定时计划"/"GitHub Webhook"；后端不做 join |
+| Q6 | 邀请管理：新增列表（含已兑换记录与兑换人）与撤销 |
+| Q7 | result 附 `file_snapshots` 元数据（path/status/changed_lines），供"涉及文件"面板与 files 接口的 path 参数 |
+| Q8 | 本轮仅后端；`GET /api/auth/me` + `POST /api/auth/logout` 补齐会话面；登录态改密码不做 |
+
+## 新增/变更接口清单
+
+### 新增
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/reviews/{task_id}/result` | 结构化评审结果：最终问题、原始意见、仲裁决策与失败记录、覆盖、结论、用量、reloads、superseded_findings、file_snapshots 元数据；不含文件正文与 diff 文本 |
+| `GET /api/reviews/{task_id}/files?path=...` | 单文件快照：`{path, content, status, changed_lines}`；来自持久化的 `file_bodies` |
+| `GET /api/reviews/{task_id}/diff` | 评审实际使用的 diff 文本（`text/plain`，与报告截断标注一致） |
+| `GET /api/auth/me` | 当前会话用户（id/email/username） |
+| `POST /api/auth/logout` | 吊销当前 Bearer 会话 |
+| `GET /api/projects/{id}/invites` | 邀请列表（未兑换 + 已兑换含兑换人、过期时间） |
+| `DELETE /api/projects/{id}/invites/{invite_id}` | 撤销未兑换邀请 |
+
+### 变更
+
+| 端点 | 变更 |
+| --- | --- |
+| `GET /api/reviews/{task_id}` | TaskDetailOut 增 `trigger/project_id/started_at/ended_at` |
+| `GET /api/projects/{id}/reviews`、`GET /api/quick-reviews` | 分页 `{items, total}`；TaskOut 增 `trigger/requested_by/created_at/started_at/ended_at/target_version/conclusion/has_result`（结论经 `json_extract` 批量取自结果表） |
+| 全部端点 | 补中文 `summary`（复杂端点补 docstring） |
+
+## 契约与持久化变更
+
+- `ReviewResult` 新增：`input_diff: str = ""`（评审实际输入 diff）、`file_snapshots: tuple[FileSnapshotMeta, ...]`（path/status/changed_lines）、`file_bodies: dict[str, str]`（文件正文，随 payload 持久化，API 响应剔除）。
+- 迁移 `0009`：`review_tasks.created_at`（UTC，可空；存量回填 `started_at`）。
+- 结果写入路径：`engine.review` 组装三字段 → `ResultStore.save` 随 payload 落库。
+
+## 提交切分（TDD）
+
+1. `feat: expose structured review results and file contents`（result/files/diff + 契约扩展 + TaskDetail 字段）
+2. `feat: add pagination and task list fields`（迁移 0009 + 分页 + 列表字段）
+3. `feat: add session introspection and invite management`（me/logout + 邀请列表/撤销）+ 本清单定稿

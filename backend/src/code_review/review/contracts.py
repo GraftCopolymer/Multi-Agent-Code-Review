@@ -135,6 +135,14 @@ class RawFinding(BaseModel):
     evidence: tuple[EvidenceRef, ...] = ()
 
 
+class FileSnapshotMeta(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    status: str
+    changed_lines: tuple[int, ...] = ()
+
+
 class AgentRunFailure(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -310,6 +318,9 @@ class ReviewResult(BaseModel):
     raw_findings: tuple[RawFinding, ...] = ()
     superseded_findings: tuple[RawFinding, ...] = ()
     reloads: tuple[ReloadRecord, ...] = ()
+    input_diff: str = ""
+    file_snapshots: tuple[FileSnapshotMeta, ...] = ()
+    file_bodies: dict[str, str] = Field(default_factory=dict)
     arbitration: tuple[ArbitrationDecision, ...] = ()
     arbitration_failures: tuple[str, ...] = ()
     final_findings: tuple[FinalFinding, ...] = ()

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from code_review.auth.service import User
 from code_review.ingestion.uploads import UploadStore, UploadTooLargeError
-from code_review.review.contracts import ReviewTask
+from code_review.review.contracts import ReviewResult, ReviewTask
 from code_review.review.service import (
     QuickReviewSourceError,
     ReviewService,
@@ -48,9 +48,20 @@ class TaskOut(BaseModel):
 
 class TaskDetailOut(TaskOut):
     requested_by: str | None
+    trigger: str
+    project_id: str | None
+    started_at: str | None
+    ended_at: str | None
     target_kind: str
     target_object_key: str
     target_version: str
+
+
+class FileSnapshotOut(BaseModel):
+    path: str
+    content: str
+    status: str
+    changed_lines: list[int]
 
 
 class CancelResponse(BaseModel):
@@ -83,6 +94,10 @@ def _task_detail_out(task: ReviewTask) -> TaskDetailOut:
         source=task.source,
         config_snapshot=task.config_snapshot,
         requested_by=str(task.requested_by) if task.requested_by else None,
+        trigger=task.trigger,
+        project_id=str(task.project_id) if task.project_id else None,
+        started_at=task.started_at.isoformat() if task.started_at else None,
+        ended_at=task.ended_at.isoformat() if task.ended_at else None,
         target_kind=task.target.kind,
         target_object_key=task.target.object_key,
         target_version=task.target.version,
@@ -160,6 +175,59 @@ def build_reviews_router(
             raise _translate(exc, 404) from exc
         except TaskAccessDeniedError as exc:
             raise _translate(exc, 404) from exc
+
+    @router.get("/api/reviews/{task_id}/result", response_model=ReviewResult)
+    async def review_result(task_id: UUID, user: user_dep) -> ReviewResult:
+        """结构化评审结果：最终问题、原始意见、仲裁记录与覆盖范围。
+
+        文件正文与 diff 文本不随此接口返回，按需调用 `files` 与 `diff`。
+        """
+        try:
+            result = await service.result_of(user, task_id)
+        except TaskNotFoundError as exc:
+            raise _translate(exc, 404) from exc
+        except TaskAccessDeniedError as exc:
+            raise _translate(exc, 404) from exc
+        if result is None:
+            raise HTTPException(status_code=404, detail="评审结果尚未生成")
+        # 正文与 diff 单独走 files/diff 接口，控制此载荷大小
+        return result.model_copy(update={"file_bodies": {}, "input_diff": ""})
+
+    @router.get("/api/reviews/{task_id}/files", response_model=FileSnapshotOut)
+    async def review_file(task_id: UUID, path: str, user: user_dep) -> FileSnapshotOut:
+        """按路径返回评审变更文件的内容与变更行号（来自持久化的文件快照）。"""
+        try:
+            result = await service.result_of(user, task_id)
+        except TaskNotFoundError as exc:
+            raise _translate(exc, 404) from exc
+        except TaskAccessDeniedError as exc:
+            raise _translate(exc, 404) from exc
+        if result is None or path not in result.file_bodies:
+            raise HTTPException(status_code=404, detail="文件不在本次评审变更中")
+        meta = next((item for item in result.file_snapshots if item.path == path), None)
+        return FileSnapshotOut(
+            path=path,
+            content=result.file_bodies[path],
+            status=meta.status if meta else "added",
+            changed_lines=list(meta.changed_lines) if meta else [],
+        )
+
+    @router.get("/api/reviews/{task_id}/diff")
+    async def review_diff(task_id: UUID, user: user_dep) -> Response:
+        """评审实际使用的 diff 文本（与报告截断标注一致，text/plain）。"""
+        try:
+            result = await service.result_of(user, task_id)
+        except TaskNotFoundError as exc:
+            raise _translate(exc, 404) from exc
+        except TaskAccessDeniedError as exc:
+            raise _translate(exc, 404) from exc
+        if result is None or not result.input_diff:
+            raise HTTPException(status_code=404, detail="评审结果尚未生成")
+        return Response(
+            content=result.input_diff,
+            media_type="text/plain",
+            headers={"Content-Disposition": "inline"},
+        )
 
     @router.get("/api/reviews/{task_id}/report.md")
     async def download_report(task_id: UUID, user: user_dep) -> Response:

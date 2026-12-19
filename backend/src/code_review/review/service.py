@@ -36,6 +36,7 @@ from code_review.review.contracts import (
     AgentRole,
     ReviewConfig,
     ReviewDraft,
+    ReviewResult,
     ReviewTarget,
     ReviewTask,
 )
@@ -414,6 +415,11 @@ class ReviewService:
 
     async def list_for_user(self, actor: User) -> list[ReviewTask]:
         return await self._tasks.list_by_user(actor.id)
+
+    async def result_of(self, actor: User, task_id: UUID) -> ReviewResult | None:
+        """结构化评审结果；无权限按详情口径抛错，未生成返回 None。"""
+        await self._require_task(actor, task_id)
+        return await self._results.get(task_id)
 
     async def report_markdown(self, actor: User, task_id: UUID) -> str:
         task = await self._require_task(actor, task_id)

@@ -12,6 +12,7 @@ from code_review.review.contracts import (
     AgentBatchResult,
     Conclusion,
     Coverage,
+    FileSnapshotMeta,
     FinalFinding,
     RawFinding,
     ReloadRecord,
@@ -104,6 +105,7 @@ class ReviewEngine:
         conclusion = build_conclusion(
             outcome.final_findings, coverage, config.low_severity_green_limit
         )
+        file_snapshots, file_bodies = _file_snapshots(final_snapshot)
         voided_usage = TokenUsage()
         for outcome_item in reload.superseded_outcomes if reload is not None else []:
             voided_usage = voided_usage + outcome_item.usage
@@ -120,6 +122,9 @@ class ReviewEngine:
             raw_findings=batch.raw_findings,
             superseded_findings=superseded,
             reloads=reload_records,
+            input_diff=budgeted,
+            file_snapshots=tuple(file_snapshots),
+            file_bodies=file_bodies,
             arbitration=outcome.decisions,
             arbitration_failures=outcome.failures,
             final_findings=outcome.final_findings,
@@ -131,6 +136,38 @@ class ReviewEngine:
                 **({"arbitration": outcome.prompt_version} if outcome.prompt_version else {}),
             },
         )
+
+
+def _file_snapshots(
+    snapshot: SourceSnapshot,
+) -> tuple[list[FileSnapshotMeta], dict[str, str]]:
+    """变更文件的元数据与正文：PR 按 diff 变更行，上传/粘贴按锚点行。"""
+    snapshots: list[FileSnapshotMeta] = []
+    bodies: dict[str, str] = {}
+    for file in snapshot.source_files:
+        changed = next(
+            (item for item in snapshot.changed_files if item.path == file.path), None
+        )
+        if changed is not None:
+            lines = [
+                entry.new_line
+                for hunk in changed.hunks
+                for entry in hunk.entries
+                if entry.kind == "added" and entry.new_line is not None
+            ]
+            status = changed.status
+        else:
+            lines = sorted(
+                anchor.line
+                for anchor in snapshot.anchors
+                if anchor.path == file.path and anchor.side == "new"
+            )
+            status = "added"
+        snapshots.append(
+            FileSnapshotMeta(path=file.path, status=status, changed_lines=tuple(lines))
+        )
+        bodies[file.path] = file.content
+    return snapshots, bodies
 
 
 def _result_state(batch: AgentBatchResult) -> Literal["completed", "partial", "failed"]:
