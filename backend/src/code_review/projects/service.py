@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import httpx
@@ -92,6 +92,26 @@ class Membership(BaseModel):
 
     project_id: UUID
     role: ProjectRole
+
+
+class UserPublic(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    email: str
+    username: str
+
+
+class InviteInfo(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    role: ProjectRole
+    created_at: datetime
+    expires_at: datetime
+    status: Literal["pending", "redeemed"]
+    consumed_at: datetime | None = None
+    redeemed_by: UserPublic | None = None
 
 
 class ProjectRecord(Base):
@@ -308,16 +328,18 @@ class ProjectService:
 
     async def create_invite(
         self, actor_id: UUID, project_id: UUID, role: ProjectRole, ttl_days: int = _INVITE_TTL_DAYS
-    ) -> str:
+    ) -> tuple[UUID, str]:
+        """创建一次性邀请；返回 (invite_id, token)，token 摘要落库。"""
         if role is ProjectRole.OWNER:
             raise ProjectAccessError("邀请角色不能是 owner")
         now = self._clock()
         token = secrets.token_urlsafe(24)
+        invite_id = uuid.uuid4()
         async with self._sessionmaker() as session:
             await self._require_role(session, actor_id, project_id, can_invite)
             session.add(
                 InviteRecord(
-                    id=uuid.uuid4(),
+                    id=invite_id,
                     project_id=project_id,
                     token_hash=_digest(token),
                     role=role.value,
@@ -329,7 +351,47 @@ class ProjectService:
                 )
             )
             await session.commit()
-        return token
+        return invite_id, token
+
+    async def list_invites(self, actor_id: UUID, project_id: UUID) -> list[InviteInfo]:
+        """邀请列表：pending 与已兑换（含兑换人）都返回，按创建时间倒序。"""
+        async with self._sessionmaker() as session:
+            await self._require_role(session, actor_id, project_id, can_read)
+            rows = (
+                await session.execute(
+                    select(InviteRecord, UserRecord)
+                    .join(UserRecord, UserRecord.id == InviteRecord.consumed_by, isouter=True)
+                    .where(InviteRecord.project_id == project_id)
+                    .order_by(InviteRecord.created_at.desc())
+                )
+            ).all()
+        return [
+            InviteInfo(
+                id=invite.id,
+                role=ProjectRole(invite.role),
+                created_at=invite.created_at,
+                expires_at=invite.expires_at,
+                status="redeemed" if invite.consumed_at is not None else "pending",
+                consumed_at=invite.consumed_at,
+                redeemed_by=UserPublic(id=user.id, email=user.email, username=user.username)
+                if user is not None
+                else None,
+            )
+            for invite, user in rows
+        ]
+
+    async def revoke_invite(self, actor_id: UUID, project_id: UUID, invite_id: UUID) -> None:
+        """撤销未兑换的邀请；已兑换的返回拒绝。"""
+        async with self._sessionmaker() as session:
+            await self._require_role(session, actor_id, project_id, can_invite)
+            invite = cast("InviteRecord | None", await session.get(InviteRecord, invite_id))
+            if invite is None or invite.project_id != project_id:
+                raise InviteInvalidError()
+            if invite.consumed_at is not None:
+                raise ProjectAccessError("该邀请已被兑换，不能撤销")
+            await session.execute(delete(InviteRecord).where(InviteRecord.id == invite_id))
+            await session.commit()
+        logger.info("invite_revoked", project_id=str(project_id), invite=str(invite_id))
 
     async def redeem_invite(self, token: str, user: User) -> Membership:
         now = self._clock()

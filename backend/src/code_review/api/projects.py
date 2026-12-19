@@ -4,13 +4,19 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from code_review.auth.service import User
 from code_review.projects.access import ProjectRole
 from code_review.projects.credentials import RepoCredential, RepositoryRef
-from code_review.projects.service import ProjectConfig, ProjectDetail, ProjectService
+from code_review.projects.service import (
+    ProjectAccessError,
+    ProjectConfig,
+    ProjectDetail,
+    ProjectNotFoundError,
+    ProjectService,
+)
 
 
 class ProjectOut(BaseModel):
@@ -63,7 +69,25 @@ class InviteRequest(BaseModel):
 
 
 class InviteCreatedResponse(BaseModel):
+    invite_id: str
     token: str
+
+
+class RedeemedByOut(BaseModel):
+    id: str
+    email: str
+    username: str
+
+
+class InviteOut(BaseModel):
+    id: str
+    role: str
+    status: str
+    created_at: str
+    expires_at: str
+    consumed_at: str | None
+    token_prefix: str
+    redeemed_by: RedeemedByOut | None
 
 
 class RedeemRequest(BaseModel):
@@ -204,10 +228,48 @@ def build_projects_router(
     async def create_invite(
         project_id: UUID, payload: InviteRequest, user: user_dep
     ) -> InviteCreatedResponse:
-        token = await projects.create_invite(
+        """生成一次性邀请链接；令牌原文仅创建时返回一次。"""
+        invite_id, token = await projects.create_invite(
             user.id, project_id, ProjectRole(payload.role), ttl_days=payload.ttl_days
         )
-        return InviteCreatedResponse(token=token)
+        return InviteCreatedResponse(invite_id=str(invite_id), token=token)
+
+    @router.get("/{project_id}/invites", response_model=list[InviteOut])
+    async def list_invites(project_id: UUID, user: user_dep) -> list[InviteOut]:
+        """邀请列表：未兑换与已兑换（含兑换人）按创建时间倒序。"""
+        invites = await projects.list_invites(user.id, project_id)
+        return [
+            InviteOut(
+                id=str(item.id),
+                role=item.role.value,
+                status=item.status,
+                created_at=item.created_at.isoformat(),
+                expires_at=item.expires_at.isoformat(),
+                consumed_at=item.consumed_at.isoformat() if item.consumed_at else None,
+                token_prefix="……",
+                redeemed_by=RedeemedByOut(
+                    id=str(item.redeemed_by.id),
+                    email=item.redeemed_by.email,
+                    username=item.redeemed_by.username,
+                )
+                if item.redeemed_by
+                else None,
+            )
+            for item in invites
+        ]
+
+    @router.delete("/{project_id}/invites/{invite_id}", response_model=StatusResponse)
+    async def revoke_invite(
+        project_id: UUID, invite_id: UUID, user: user_dep
+    ) -> StatusResponse:
+        """撤销未兑换的邀请；已兑换的返回 400。"""
+        try:
+            await projects.revoke_invite(user.id, project_id, invite_id)
+        except ProjectNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ProjectAccessError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return StatusResponse(status="revoked")
 
     @router.delete("/{project_id}", response_model=StatusResponse)
     async def delete_project(project_id: UUID, user: user_dep) -> StatusResponse:

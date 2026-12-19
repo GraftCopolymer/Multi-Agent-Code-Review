@@ -5,12 +5,13 @@ import secrets
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import Any, cast
 from enum import StrEnum
 from uuid import UUID
 
 from pwdlib import PasswordHash
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import String, Uuid, delete, select
+from sqlalchemy import CursorResult, String, Uuid, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -232,6 +233,20 @@ class AuthService:
                 delete(UserSessionRecord).where(UserSessionRecord.user_id == record.id)
             )
             await session.commit()
+
+    async def logout(self, session_token: str) -> bool:
+        """吊销当前会话；返回是否确实删除了一条有效会话。"""
+        async with self._sessionmaker() as session:
+            result = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    delete(UserSessionRecord).where(
+                        UserSessionRecord.token_hash == _digest(session_token)
+                    )
+                ),
+            )
+            await session.commit()
+            return cast("int", result.rowcount) == 1
 
     async def require_user(self, session_token: str) -> User:
         now = self._clock()
