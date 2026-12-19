@@ -115,7 +115,11 @@ def build_rules_router(
             ],
         )
 
-    @router.patch("/{project_id}/rules/active", response_model=StatusResponse, summary="切换生效规范版本")
+    @router.patch(
+        "/{project_id}/rules/active",
+        response_model=StatusResponse,
+        summary="切换生效规范版本",
+    )
     async def activate_rules(
         project_id: UUID, payload: ActiveVersionRequest, user: user_dep
     ) -> StatusResponse:
