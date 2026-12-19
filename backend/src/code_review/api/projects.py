@@ -162,7 +162,11 @@ def build_projects_router(
         )
         return _project_out(await projects.get(user.id, project_id))
 
-    @router.post("/{project_id}/repository/verify", response_model=RepositoryOut, summary="验证 GitHub 仓库可访问")
+    @router.post(
+        "/{project_id}/repository/verify",
+        response_model=RepositoryOut,
+        summary="验证 GitHub 仓库可访问",
+    )
     async def verify_repository(
         project_id: UUID,
         payload: SaveRepositoryRequest,
@@ -178,7 +182,11 @@ def build_projects_router(
             owner=link.owner, repo=link.repo, default_branch=link.default_branch
         )
 
-    @router.put("/{project_id}/repository", response_model=RepositoryOut, summary="保存仓库配置并加密凭证")
+    @router.put(
+        "/{project_id}/repository",
+        response_model=RepositoryOut,
+        summary="保存仓库配置并加密凭证",
+    )
     async def save_repository(
         project_id: UUID,
         payload: SaveRepositoryRequest,
@@ -207,14 +215,22 @@ def build_projects_router(
             for member in members
         ]
 
-    @router.delete("/{project_id}/members/{user_id}", response_model=StatusResponse, summary="移除项目成员")
+    @router.delete(
+        "/{project_id}/members/{user_id}",
+        response_model=StatusResponse,
+        summary="移除项目成员",
+    )
     async def remove_member(
         project_id: UUID, user_id: UUID, user: user_dep
     ) -> StatusResponse:
         await projects.remove_member(user.id, project_id, user_id)
         return StatusResponse(status="removed")
 
-    @router.patch("/{project_id}/members/{user_id}", response_model=StatusResponse, summary="调整成员角色")
+    @router.patch(
+        "/{project_id}/members/{user_id}",
+        response_model=StatusResponse,
+        summary="调整成员角色",
+    )
     async def change_role(
         project_id: UUID,
         user_id: UUID,
@@ -258,7 +274,11 @@ def build_projects_router(
             for item in invites
         ]
 
-    @router.delete("/{project_id}/invites/{invite_id}", response_model=StatusResponse, summary="撤销未兑换邀请")
+    @router.delete(
+        "/{project_id}/invites/{invite_id}",
+        response_model=StatusResponse,
+        summary="撤销未兑换邀请",
+    )
     async def revoke_invite(
         project_id: UUID, invite_id: UUID, user: user_dep
     ) -> StatusResponse:

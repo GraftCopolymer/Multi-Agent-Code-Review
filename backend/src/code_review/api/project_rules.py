@@ -129,7 +129,11 @@ def build_rules_router(
             raise HTTPException(status_code=404, detail="规范版本不存在")
         return StatusResponse(status="activated")
 
-    @router.delete("/{project_id}/rules/{doc_id}", response_model=StatusResponse, summary="删除规范版本")
+    @router.delete(
+        "/{project_id}/rules/{doc_id}",
+        response_model=StatusResponse,
+        summary="删除规范版本",
+    )
     async def delete_rules(project_id: UUID, doc_id: UUID, user: user_dep) -> StatusResponse:
         try:
             await require_writer(user, project_id)

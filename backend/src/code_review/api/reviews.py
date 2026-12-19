@@ -253,7 +253,11 @@ def build_reviews_router(
         # 正文与 diff 单独走 files/diff 接口，控制此载荷大小
         return result.model_copy(update={"file_bodies": {}, "input_diff": ""})
 
-    @router.get("/api/reviews/{task_id}/files", response_model=FileSnapshotOut, summary="按路径取变更文件快照")
+    @router.get(
+        "/api/reviews/{task_id}/files",
+        response_model=FileSnapshotOut,
+        summary="按路径取变更文件快照",
+    )
     async def review_file(task_id: UUID, path: str, user: user_dep) -> FileSnapshotOut:
         """按路径返回评审变更文件的内容与变更行号（来自持久化的文件快照）。"""
         try:

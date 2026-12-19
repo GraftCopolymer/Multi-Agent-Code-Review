@@ -77,7 +77,11 @@ def build_webhooks_router(
         if not allowed:
             raise ProjectAccessError()
 
-    @router.get("/api/projects/{project_id}/webhook", response_model=WebhookInfoOut, summary="Webhook 状态与回调地址")
+    @router.get(
+        "/api/projects/{project_id}/webhook",
+        response_model=WebhookInfoOut,
+        summary="Webhook 状态与回调地址",
+    )
     async def webhook_info(project_id: UUID, user: user_dep) -> WebhookInfoOut:
         await _require(project_id, user, write=False)
         return WebhookInfoOut(
@@ -85,12 +89,20 @@ def build_webhooks_router(
             callback_path=f"/api/webhooks/github/{project_id}",
         )
 
-    @router.post("/api/projects/{project_id}/webhook/secret", response_model=WebhookSecretOut, summary="生成或重置 Webhook secret")
+    @router.post(
+        "/api/projects/{project_id}/webhook/secret",
+        response_model=WebhookSecretOut,
+        summary="生成或重置 Webhook secret",
+    )
     async def create_secret(project_id: UUID, user: user_dep) -> WebhookSecretOut:
         await _require(project_id, user, write=True)
         return WebhookSecretOut(secret=await webhooks.generate_secret(project_id, user.id))
 
-    @router.delete("/api/projects/{project_id}/webhook/secret", response_model=StatusOut, summary="停用 Webhook")
+    @router.delete(
+        "/api/projects/{project_id}/webhook/secret",
+        response_model=StatusOut,
+        summary="停用 Webhook",
+    )
     async def disable_webhook(project_id: UUID, user: user_dep) -> StatusOut:
         await _require(project_id, user, write=True)
         await webhooks.disable(project_id)
