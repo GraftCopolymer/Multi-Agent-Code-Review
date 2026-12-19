@@ -165,6 +165,11 @@ class ProjectService:
         self._clock = clock
         self._fernet_key = fernet_key
         self._verifier = verifier
+        self._delete_cleanups: list[Callable[[UUID], Any]] = []
+
+    def register_delete_cleanup(self, cleanup: Callable[[UUID], Any]) -> None:
+        """项目删除时同步清理附属数据（计划、投递等）；清理失败不阻断删除。"""
+        self._delete_cleanups.append(cleanup)
 
     async def create(self, owner: User, name: str) -> Project:
         if not name.strip():
@@ -235,6 +240,25 @@ class ProjectService:
                 repository=RepositoryLink.model_validate(record.repository_json)
                 if record.repository_json is not None
                 else None,
+            )
+
+    async def read_config(self, project_id: UUID) -> ProjectConfig:
+        """系统触发（定时/Webhook）读取项目配置；不经角色检查，仅供服务内部使用。"""
+        async with self._sessionmaker() as session:
+            record = cast("ProjectRecord | None", await session.get(ProjectRecord, project_id))
+            if record is None:
+                raise ProjectNotFoundError()
+            return ProjectConfig.model_validate(record.config_json)
+
+    async def read_repository(self, project_id: UUID) -> RepositoryLink | None:
+        async with self._sessionmaker() as session:
+            record = cast("ProjectRecord | None", await session.get(ProjectRecord, project_id))
+            if record is None:
+                raise ProjectNotFoundError()
+            return (
+                RepositoryLink.model_validate(record.repository_json)
+                if record.repository_json is not None
+                else None
             )
 
     async def update_config(
@@ -460,6 +484,8 @@ class ProjectService:
                 delete(RepoCredentialRecord).where(RepoCredentialRecord.project_id == project_id)
             )
             await session.commit()
+        for cleanup in self._delete_cleanups:
+            await cleanup(project_id)
         logger.info("project_deleted", project_id=str(project_id), actor=str(actor_id))
 
     async def _verify(self, ref: RepositoryRef, credentials: RepoCredential) -> RepositoryLink:

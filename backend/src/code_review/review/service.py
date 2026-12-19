@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import httpx
@@ -11,7 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from code_review.auth.service import User
-from code_review.ingestion.github import GitHubClient, parse_pr_url, snapshot_from_pr
+from code_review.ingestion.github import (
+    GitHubClient,
+    parse_pr_url,
+    snapshot_from_diff,
+    snapshot_from_pr,
+)
 from code_review.ingestion.repository import (
     RepositoryCheckout,
     cleanup_repository,
@@ -25,7 +30,7 @@ from code_review.persistence.results import ResultStore
 from code_review.persistence.tasks import TaskState, TaskStore
 from code_review.projects.access import ProjectRole
 from code_review.projects.credentials import decrypt_credential
-from code_review.projects.service import ProjectService, RepoCredentialRecord
+from code_review.projects.service import ProjectConfig, ProjectService, RepoCredentialRecord
 from code_review.review.contracts import (
     AGENT_ORDER,
     AgentRole,
@@ -92,8 +97,19 @@ class QuickReviewSourceError(Exception):
         super().__init__("快速评审只接受代码片段或上传文件")
 
 
+class BranchInput(BaseModel):
+    """定时分支评审的输入：owner/repo、目标分支与增量 diff 的两个端点。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    branch: str
+    repository: str
+    base_sha: str
+    head_sha: str
+
+
 class SnapshotBuilder:
-    """把任务输入还原为评审快照：PR 检出由 worker 负责，快照携带检出供工具读取。"""
+    """把任务输入还原为评审快照：PR/分支检出由 worker 负责，快照携带检出供工具读取。"""
 
     def __init__(
         self,
@@ -111,6 +127,9 @@ class SnapshotBuilder:
     async def prepare(
         self, task: ReviewTask, *, github_token: str | None = None
     ) -> tuple[SourceSnapshot, RepositoryCheckout | None]:
+        if task.input_json and "branch" in task.input_json:
+            branch = BranchInput.model_validate(task.input_json)
+            return await self._from_branch(branch, task, github_token)
         request = SubmitReview.model_validate(task.input_json or {})
         if request.pull_request is not None:
             return await self._from_pr(request.pull_request, task, github_token)
@@ -121,6 +140,29 @@ class SnapshotBuilder:
     def dispose(self, checkout: RepositoryCheckout | None) -> None:
         if checkout is not None:
             cleanup_repository(checkout)
+
+    async def _from_branch(
+        self, branch: BranchInput, task: ReviewTask, github_token: str | None
+    ) -> tuple[SourceSnapshot, RepositoryCheckout]:
+        checkout = await prepare_repository(
+            f"{self._remote_base}/{branch.repository}.git",
+            commit=branch.head_sha,
+            fetch_ref=branch.head_sha,
+            workspace=self._checkout_root / str(task.id),
+            token=github_token,
+            base_ref=branch.base_sha,
+            merge_base=branch.base_sha,
+        )
+        return (
+            snapshot_from_diff(
+                source="branch",
+                version=branch.head_sha,
+                checkout=checkout,
+                merge_base_sha=branch.base_sha,
+                declared_changed_files=None,
+            ),
+            checkout,
+        )
 
     def _from_snippet(self, snippet: str) -> SourceSnapshot:
         return SourceSnapshot(
@@ -255,6 +297,58 @@ class ReviewService:
         task = await self._tasks.create(draft)
         await self._events.append(task.id, "created", {"source": task.source})
         return task
+
+    async def submit_system(
+        self,
+        project_id: UUID,
+        *,
+        trigger: str,
+        source: str,
+        target: ReviewTarget,
+        input_json: dict[str, Any],
+        config: ReviewConfig,
+    ) -> ReviewTask:
+        """定时/Webhook 创建的任务：无发起人，版本在创建时钉住。"""
+        draft = ReviewDraft(
+            project_id=project_id,
+            requested_by=None,
+            trigger=trigger,
+            source=source,
+            target=target,
+            config_snapshot=config.model_dump(mode="json"),
+            input_json=input_json,
+        )
+        task = await self._tasks.create(draft)
+        await self._events.append(task.id, "created", {"source": task.source})
+        return task
+
+    async def system_config(
+        self, project_id: UUID, *, project_config: ProjectConfig | None = None
+    ) -> ReviewConfig:
+        """系统触发的配置：跟随模式实时读项目配置，固定模式用计划快照；规范版本实时解析。"""
+        detail_config = (
+            project_config
+            if project_config is not None
+            else await self._projects.read_config(project_id)
+        )
+        enabled = detail_config.enabled_agents or [agent.value for agent in AGENT_ORDER]
+        overrides = {
+            AgentRole(name): prompt
+            for name, prompt in detail_config.agent_prompts.items()
+            if prompt
+        }
+        rules_active_version = (
+            await self._rules_store.active_version(project_id)
+            if self._rules_store is not None
+            else None
+        )
+        return ReviewConfig(
+            model=self._model_name,
+            enabled_agents=frozenset(AgentRole(name) for name in enabled),
+            context_level="repository" if detail_config.use_repository_context else "files",
+            prompt_overrides=overrides,
+            rules_active_version=rules_active_version,
+        )
 
     async def _build_config(
         self, actor: User, project_id: UUID | None, request: SubmitReview

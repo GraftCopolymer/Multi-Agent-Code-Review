@@ -29,6 +29,7 @@ class Settings(BaseModel):
     embedding_device: str = "cpu"
     qdrant_url: str = ""
     qdrant_api_key: SecretStr = SecretStr("")
+    schedule_tick_seconds: int = 30
 
 
 class _EnvValues(BaseSettings):
@@ -54,6 +55,7 @@ class _EnvValues(BaseSettings):
     embedding_device: str | None = None
     qdrant_url: str | None = None
     qdrant_api_key: str | None = None
+    schedule_tick_seconds: int | None = None
 
     model_config = _ENV_CONFIG
 
@@ -107,6 +109,7 @@ def load_settings() -> Settings:
         embedding_device=(values.embedding_device or "").strip() or "cpu",
         qdrant_url=(values.qdrant_url or "").strip(),
         qdrant_api_key=SecretStr((values.qdrant_api_key or "").strip()),
+        schedule_tick_seconds=_optional(values.schedule_tick_seconds, 30),
     )
 
 

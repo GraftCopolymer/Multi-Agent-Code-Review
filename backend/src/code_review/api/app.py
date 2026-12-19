@@ -15,6 +15,7 @@ from code_review.api.events import build_events_router
 from code_review.api.project_rules import build_rules_router
 from code_review.api.projects import build_invites_router, build_projects_router
 from code_review.api.reviews import build_reviews_router
+from code_review.api.schedules import build_schedules_router
 from code_review.auth.mail import MailSender, build_mail_sender
 from code_review.auth.service import (
     AuthError,
@@ -51,6 +52,7 @@ from code_review.review.service import (
     SnapshotBuilder,
 )
 from code_review.review.worker import ReviewWorker
+from code_review.triggers.schedules import ScheduleRunner, ScheduleStore
 
 logger = structlog.get_logger()
 
@@ -82,6 +84,8 @@ def create_app(
     repository_verifier: RepositoryVerifier | None = None,
     review_engine: ReviewEngine | None = None,
     run_worker_loop: bool = False,
+    run_scheduler_loop: bool = False,
+    schedule_tick_seconds: float = 30.0,
     snapshot_remote_base: str = "https://github.com",
     github_client_factory: Callable[[str | None], GitHubClient] | None = None,
     checkout_root: Path | None = None,
@@ -94,11 +98,17 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         worker_task: asyncio.Task | None = None
+        scheduler_task: asyncio.Task | None = None
         if run_worker_loop and app.state.review_worker is not None:
             worker_task = asyncio.create_task(app.state.review_worker.run_forever())
+        if run_scheduler_loop:
+            scheduler_task = asyncio.create_task(
+                app.state.schedule_runner.run_forever(schedule_tick_seconds)
+            )
         yield
-        if worker_task is not None:
-            worker_task.cancel()
+        for task in (worker_task, scheduler_task):
+            if task is not None:
+                task.cancel()
         if engine is not None:
             await engine.dispose()
         if own_verifier is not None:
@@ -183,12 +193,26 @@ def create_app(
     app.state.review_service = review_service
     app.state.review_worker = worker
     app.state.uploads = uploads
+    schedules = ScheduleStore(sessionmaker)
+    schedule_runner = ScheduleRunner(
+        schedules=schedules,
+        tasks=tasks,
+        events=events,
+        projects=projects,
+        reviews=review_service,
+        github_client_factory=github_client_factory or review_service.github_client_factory,
+    )
+    projects.register_delete_cleanup(schedules.delete_project_data)
+    app.state.projects = projects
+    app.state.schedules = schedules
+    app.state.schedule_runner = schedule_runner
     current_user = bearer_user(auth)
     app.include_router(build_auth_router(auth))
     app.include_router(build_projects_router(projects, current_user))
     app.include_router(build_invites_router(projects, current_user))
     app.include_router(build_reviews_router(review_service, current_user, uploads))
     app.include_router(build_rules_router(rules_store, projects, current_user))
+    app.include_router(build_schedules_router(schedules, projects, current_user))
     app.include_router(build_events_router(review_service, events, current_user))
 
     @app.exception_handler(AuthError)

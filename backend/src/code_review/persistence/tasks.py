@@ -182,6 +182,25 @@ class TaskStore:
             )
         return [_to_model(record) for record in records]
 
+    async def latest_successful_version(self, project_id: UUID, object_key: str) -> str | None:
+        """同项目同目标最近一次成功评审（completed/partial）的版本，作为变更比较基线。"""
+        async with self._sessionmaker() as session:
+            record = (
+                await session.execute(
+                    select(ReviewTaskRecord.target_version)
+                    .where(
+                        ReviewTaskRecord.project_id == project_id,
+                        ReviewTaskRecord.target_object_key == object_key,
+                        ReviewTaskRecord.state.in_(
+                            (TaskState.COMPLETED.value, TaskState.PARTIAL.value)
+                        ),
+                    )
+                    .order_by(ReviewTaskRecord.ended_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        return record
+
     async def next_queued(self) -> ReviewTask | None:
         async with self._sessionmaker() as session:
             record = (

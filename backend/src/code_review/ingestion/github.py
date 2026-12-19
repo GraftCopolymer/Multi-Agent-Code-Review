@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from code_review.ingestion.diff import line_anchors, parse_diff
 from code_review.ingestion.repository import RepositoryCheckout
 from code_review.parsing.context import SourceFile, SourceSnapshot
+from code_review.projects.credentials import RepositoryRef
 
 logger = structlog.get_logger()
 
@@ -34,6 +35,13 @@ class PrSnapshot(BaseModel):
     head_sha: str
     merge_base_sha: str
     changed_files_count: int
+
+
+class BranchHead(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    head_sha: str
+    parent_sha: str | None = None
 
 
 class GitHubClientError(RuntimeError):
@@ -75,6 +83,12 @@ def parse_pr_url(url: str) -> PullRequestRef:
     return PullRequestRef(owner=match.group(1), repo=match.group(2), number=int(match.group(3)))
 
 
+def canonical_pr_url(url: str) -> str:
+    """PR 的规范化标识：同一 PR 不论粘贴的链接形式如何都落到同一个键。"""
+    ref = parse_pr_url(url)
+    return f"https://github.com/{ref.owner.lower()}/{ref.repo.lower()}/pull/{ref.number}"
+
+
 def _is_rate_limited(response: httpx.Response) -> bool:
     if response.headers.get("retry-after") is not None:
         return True
@@ -107,6 +121,10 @@ class GitHubClient:
     ) -> None:
         self._client = client
         self._api_base = api_base.rstrip("/")
+
+    async def close_http(self) -> None:
+        """关闭持有的 HTTP 连接；短生命周期的系统触发客户端用完即关。"""
+        await self._client.aclose()
 
     async def fetch_pr(
         self, ref: PullRequestRef, *, expected_head: str | None = None
@@ -141,18 +159,9 @@ class GitHubClient:
             raise GitHubResponseError(f"PR 响应缺少提交标识: {pr_path}")
         if expected_head is not None and expected_head != head_sha:
             raise RevisionConflict(f"预期评审版本 {expected_head} 与实际 head {head_sha} 不一致")
-        compare_path = f"/repos/{ref.owner}/{ref.repo}/compare/{base_sha}...{head_sha}"
-        compare_response = await self._client.get(f"{self._api_base}{compare_path}")
-        _raise_for_status(compare_response)
-        try:
-            compare_payload = compare_response.json()
-            merge_base_sha = compare_payload["merge_base_commit"]["sha"]
-        except ValueError as exc:
-            raise GitHubResponseError(f"compare 响应不是有效 JSON: {compare_path}") from exc
-        except (KeyError, TypeError) as exc:
-            raise GitHubResponseError(f"compare 响应缺少 merge base: {compare_path}") from exc
-        if not (isinstance(merge_base_sha, str) and merge_base_sha):
-            raise GitHubResponseError(f"compare 响应缺少 merge base: {compare_path}")
+        merge_base_sha = await self.fetch_merge_base(
+            RepositoryRef(owner=ref.owner, repo=ref.repo), base_sha, head_sha
+        )
         snapshot = PrSnapshot(
             repository_id=f"{ref.owner}/{ref.repo}",
             number=ref.number,
@@ -175,10 +184,57 @@ class GitHubClient:
         return snapshot
 
 
-def snapshot_from_pr(pr: PrSnapshot, checkout: RepositoryCheckout) -> SourceSnapshot:
-    """把 PR 元数据与本地检出的 diff 组装为评审快照；源文件直接读检出工作树。"""
+    async def fetch_merge_base(self, ref: RepositoryRef, base: str, head: str) -> str:
+        """两个提交的公共祖先；PR 的 merge base 与分支累积增量的基线共用此接口。"""
+        compare_path = f"/repos/{ref.owner}/{ref.repo}/compare/{base}...{head}"
+        compare_response = await self._client.get(f"{self._api_base}{compare_path}")
+        _raise_for_status(compare_response)
+        try:
+            compare_payload = compare_response.json()
+            merge_base_sha = compare_payload["merge_base_commit"]["sha"]
+        except ValueError as exc:
+            raise GitHubResponseError(f"compare 响应不是有效 JSON: {compare_path}") from exc
+        except (KeyError, TypeError) as exc:
+            raise GitHubResponseError(f"compare 响应缺少 merge base: {compare_path}") from exc
+        if not (isinstance(merge_base_sha, str) and merge_base_sha):
+            raise GitHubResponseError(f"compare 响应缺少 merge base: {compare_path}")
+        return merge_base_sha
+
+    async def fetch_branch_head(self, ref: RepositoryRef, branch: str) -> BranchHead:
+        """分支当前 head 及其父提交；分支只有一个提交时没有父提交。"""
+        commit_path = f"/repos/{ref.owner}/{ref.repo}/commits/{branch}"
+        response = await self._client.get(f"{self._api_base}{commit_path}")
+        _raise_for_status(response)
+        try:
+            payload = response.json()
+            head_sha = payload["sha"]
+            parents = payload["parents"]
+        except ValueError as exc:
+            raise GitHubResponseError(f"commit 响应不是有效 JSON: {commit_path}") from exc
+        except (KeyError, TypeError) as exc:
+            raise GitHubResponseError(f"commit 响应缺少提交信息: {commit_path}") from exc
+        if not (isinstance(head_sha, str) and head_sha and isinstance(parents, list)):
+            raise GitHubResponseError(f"commit 响应缺少提交标识: {commit_path}")
+        parent_sha = None
+        if parents:
+            first = parents[0].get("sha") if isinstance(parents[0], dict) else None
+            if not (isinstance(first, str) and first):
+                raise GitHubResponseError(f"commit 响应缺少父提交标识: {commit_path}")
+            parent_sha = first
+        return BranchHead(head_sha=head_sha, parent_sha=parent_sha)
+
+
+def snapshot_from_diff(
+    *,
+    source: str,
+    version: str,
+    checkout: RepositoryCheckout,
+    merge_base_sha: str | None,
+    declared_changed_files: int | None,
+) -> SourceSnapshot:
+    """把本地检出的 diff 组装为评审快照；源文件直接读检出工作树。"""
     if checkout.diff is None:
-        raise ValueError("检出结果不包含本地 diff，无法组装 PR 快照")
+        raise ValueError("检出结果不包含本地 diff，无法组装评审快照")
     changed_files = parse_diff(checkout.diff)
     source_files: list[SourceFile] = []
     for changed in changed_files:
@@ -193,13 +249,24 @@ def snapshot_from_pr(pr: PrSnapshot, checkout: RepositoryCheckout) -> SourceSnap
             continue
         source_files.append(SourceFile(path=changed.path, content=content))
     return SourceSnapshot(
-        source="github_pr",
-        version=pr.head_sha,
+        source=source,
+        version=version,
         raw_input=checkout.diff,
         anchors=tuple(line_anchors(changed_files)),
         changed_files=tuple(changed_files),
         source_files=tuple(source_files),
         repository=checkout,
+        merge_base_sha=merge_base_sha,
+        declared_changed_files=declared_changed_files,
+    )
+
+
+def snapshot_from_pr(pr: PrSnapshot, checkout: RepositoryCheckout) -> SourceSnapshot:
+    """把 PR 元数据与本地检出的 diff 组装为评审快照。"""
+    return snapshot_from_diff(
+        source="github_pr",
+        version=pr.head_sha,
+        checkout=checkout,
         merge_base_sha=pr.merge_base_sha,
         declared_changed_files=pr.changed_files_count,
     )
