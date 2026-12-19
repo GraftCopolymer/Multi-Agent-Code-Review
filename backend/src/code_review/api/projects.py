@@ -25,12 +25,10 @@ class ProjectOut(BaseModel):
     role: str
     created_at: str
 
-
 class RepositoryOut(BaseModel):
     owner: str
     repo: str
     default_branch: str
-
 
 class ProjectDetailOut(BaseModel):
     id: str
@@ -40,44 +38,35 @@ class ProjectDetailOut(BaseModel):
     config: ProjectConfig
     repository: RepositoryOut | None
 
-
 class CreateProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=128)
 
-
 class ProjectConfigRequest(ProjectConfig):
     pass
-
 
 class RepositoryRefRequest(BaseModel):
     owner: str = Field(min_length=1, max_length=255)
     repo: str = Field(min_length=1, max_length=255)
 
-
 class RepositoryCredentialsRequest(BaseModel):
     token: str = Field(default="", max_length=512)
-
 
 class SaveRepositoryRequest(BaseModel):
     repository: RepositoryRefRequest
     credentials: RepositoryCredentialsRequest
 
-
 class InviteRequest(BaseModel):
     role: Literal["admin", "member"]
     ttl_days: int = Field(default=7, ge=1, le=30)
-
 
 class InviteCreatedResponse(BaseModel):
     invite_id: str
     token: str
 
-
 class RedeemedByOut(BaseModel):
     id: str
     email: str
     username: str
-
 
 class InviteOut(BaseModel):
     id: str
@@ -89,18 +78,14 @@ class InviteOut(BaseModel):
     token_prefix: str
     redeemed_by: RedeemedByOut | None
 
-
 class RedeemRequest(BaseModel):
     token: str = Field(min_length=8, max_length=128)
-
 
 class RoleChangeRequest(BaseModel):
     role: Literal["admin", "member"]
 
-
 class StatusResponse(BaseModel):
     status: str
-
 
 def _project_out(detail: ProjectDetail) -> ProjectDetailOut:
     return ProjectDetailOut(
@@ -118,7 +103,6 @@ def _project_out(detail: ProjectDetail) -> ProjectDetailOut:
         else None,
     )
 
-
 def build_projects_router(
     projects: ProjectService,
     current_user: Callable[[None], Awaitable[User]],
@@ -126,7 +110,15 @@ def build_projects_router(
     user_dep = Annotated[User, Depends(current_user)]
     router = APIRouter(prefix="/api/projects", tags=["projects"])
 
-    @router.post("", response_model=ProjectDetailOut, summary="创建项目")
+    @router.post(
+
+        "",
+
+        response_model=ProjectDetailOut,
+
+        summary="创建项目",
+
+    )
     async def create_project(
         payload: CreateProjectRequest, user: user_dep
     ) -> ProjectDetailOut:
@@ -134,7 +126,15 @@ def build_projects_router(
         detail = await projects.get(user.id, project.id)
         return _project_out(detail)
 
-    @router.get("", response_model=list[ProjectOut], summary="当前用户的项目列表")
+    @router.get(
+
+        "",
+
+        response_model=list[ProjectOut],
+
+        summary="当前用户的项目列表",
+
+    )
     async def list_projects(user: user_dep) -> list[ProjectOut]:
         summaries = await projects.list_for_user(user.id)
         return [
@@ -147,11 +147,27 @@ def build_projects_router(
             for summary in summaries
         ]
 
-    @router.get("/{project_id}", response_model=ProjectDetailOut, summary="项目详情（含配置与仓库）")
+    @router.get(
+
+        "/{project_id}",
+
+        response_model=ProjectDetailOut,
+
+        summary="项目详情（含配置与仓库）",
+
+    )
     async def get_project(project_id: UUID, user: user_dep) -> ProjectDetailOut:
         return _project_out(await projects.get(user.id, project_id))
 
-    @router.patch("/{project_id}/config", response_model=ProjectDetailOut, summary="更新项目评审配置")
+    @router.patch(
+
+        "/{project_id}/config",
+
+        response_model=ProjectDetailOut,
+
+        summary="更新项目评审配置",
+
+    )
     async def update_config(
         project_id: UUID,
         payload: ProjectConfigRequest,
@@ -202,7 +218,13 @@ def build_projects_router(
             owner=link.owner, repo=link.repo, default_branch=link.default_branch
         )
 
-    @router.get("/{project_id}/members", summary="项目成员列表")
+    @router.get(
+
+        "/{project_id}/members",
+
+        summary="项目成员列表",
+
+    )
     async def list_members(project_id: UUID, user: user_dep) -> list[dict]:
         members = await projects.list_members(user.id, project_id)
         return [
@@ -240,7 +262,15 @@ def build_projects_router(
         await projects.change_role(user.id, project_id, user_id, ProjectRole(payload.role))
         return StatusResponse(status="updated")
 
-    @router.post("/{project_id}/invites", response_model=InviteCreatedResponse, summary="生成一次性邀请链接")
+    @router.post(
+
+        "/{project_id}/invites",
+
+        response_model=InviteCreatedResponse,
+
+        summary="生成一次性邀请链接",
+
+    )
     async def create_invite(
         project_id: UUID, payload: InviteRequest, user: user_dep
     ) -> InviteCreatedResponse:
@@ -250,7 +280,15 @@ def build_projects_router(
         )
         return InviteCreatedResponse(invite_id=str(invite_id), token=token)
 
-    @router.get("/{project_id}/invites", response_model=list[InviteOut], summary="邀请列表")
+    @router.get(
+
+        "/{project_id}/invites",
+
+        response_model=list[InviteOut],
+
+        summary="邀请列表",
+
+    )
     async def list_invites(project_id: UUID, user: user_dep) -> list[InviteOut]:
         """邀请列表：未兑换与已兑换（含兑换人）按创建时间倒序。"""
         invites = await projects.list_invites(user.id, project_id)
@@ -291,13 +329,20 @@ def build_projects_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return StatusResponse(status="revoked")
 
-    @router.delete("/{project_id}", response_model=StatusResponse, summary="删除项目")
+    @router.delete(
+
+        "/{project_id}",
+
+        response_model=StatusResponse,
+
+        summary="删除项目",
+
+    )
     async def delete_project(project_id: UUID, user: user_dep) -> StatusResponse:
         await projects.delete_project(user.id, project_id)
         return StatusResponse(status="deleted")
 
     return router
-
 
 def build_invites_router(
     projects: ProjectService,

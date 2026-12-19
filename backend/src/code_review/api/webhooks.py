@@ -17,25 +17,20 @@ from code_review.triggers.github_webhook import (
     WebhookUnauthorizedError,
 )
 
-
 class WebhookResultOut(BaseModel):
     accepted: bool
     deduplicated: bool
     task_id: str | None
 
-
 class WebhookInfoOut(BaseModel):
     enabled: bool
     callback_path: str
 
-
 class WebhookSecretOut(BaseModel):
     secret: str
 
-
 class StatusOut(BaseModel):
     status: str
-
 
 def _result_out(result: WebhookResult) -> WebhookResultOut:
     return WebhookResultOut(
@@ -44,7 +39,6 @@ def _result_out(result: WebhookResult) -> WebhookResultOut:
         task_id=str(result.task_id) if result.task_id else None,
     )
 
-
 def build_webhooks_router(
     webhooks: WebhookService,
     projects: ProjectService,
@@ -52,7 +46,13 @@ def build_webhooks_router(
 ) -> APIRouter:
     router = APIRouter(tags=["webhooks"])
 
-    @router.post("/api/webhooks/github/{project_id}", summary="GitHub Webhook 投递入口")
+    @router.post(
+
+        "/api/webhooks/github/{project_id}",
+
+        summary="GitHub Webhook 投递入口",
+
+    )
     async def deliver(project_id: UUID, request: Request) -> Response:
         raw_body = await request.body()
         try:
@@ -108,7 +108,13 @@ def build_webhooks_router(
         await webhooks.disable(project_id)
         return StatusOut(status="disabled")
 
-    @router.get("/api/projects/{project_id}/webhook/deliveries", summary="投递记录列表")
+    @router.get(
+
+        "/api/projects/{project_id}/webhook/deliveries",
+
+        summary="投递记录列表",
+
+    )
     async def deliveries(project_id: UUID, user: user_dep) -> list[dict]:
         await _require(project_id, user, write=False)
         return await webhooks.list_deliveries(project_id)

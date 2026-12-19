@@ -96,6 +96,7 @@ class ReloadBlockingModel:
         self._second_release = second_release
         self._findings = findings_text
         self.calls = 0
+        self.second_phase_started = asyncio.Event()
         self.requests: list[ModelRequest] = []
 
     async def complete(self, request: ModelRequest) -> ModelResult:
@@ -121,6 +122,7 @@ class ReloadBlockingModel:
                 output_tokens=4,
             )
         if self._second_release is not None:
+            self.second_phase_started.set()
             await self._second_release.wait()
         return ModelResult(
             text=self._findings, input_tokens=11, output_tokens=7, finish_reason="stop"
@@ -405,7 +407,12 @@ async def test_overflow_head_creates_followup_after_success(
         absorbed_b = await _deliver(client, project_id, secret, head=head_b)
         assert absorbed_b.json()["deduplicated"] is False
         release.set()
-        await asyncio.sleep(0.2)
+        # 等待模型进入第二阶段阻塞点，确保 C 的投递落在 B 已应用之后
+        for _ in range(200):
+            if model.second_phase_started.is_set():
+                break
+            await asyncio.sleep(0.05)
+        assert model.second_phase_started.is_set()
         overflow_delivery = await _deliver(client, project_id, secret, head=head_c)
         assert overflow_delivery.json()["accepted"] is True
         second_release.set()

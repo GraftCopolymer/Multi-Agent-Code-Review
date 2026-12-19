@@ -5,8 +5,8 @@ import secrets
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any, cast
 from enum import StrEnum
+from typing import Any, cast
 from uuid import UUID
 
 from pwdlib import PasswordHash

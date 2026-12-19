@@ -23,14 +23,12 @@ from code_review.triggers.schedules import (
     ScheduleTarget,
 )
 
-
 class ScheduleCreateRequest(BaseModel):
     target: ScheduleTarget | None = None
     cadence: ScheduleCadence
     timezone: str = "Asia/Shanghai"
     follow_project_config: bool = True
     config: ProjectConfig | None = None
-
 
 class SchedulePatchRequest(BaseModel):
     target: ScheduleTarget | None = None
@@ -39,7 +37,6 @@ class SchedulePatchRequest(BaseModel):
     follow_project_config: bool | None = None
     config: ProjectConfig | None = None
     enabled: bool | None = None
-
 
 class ScheduleOut(BaseModel):
     id: str
@@ -53,14 +50,12 @@ class ScheduleOut(BaseModel):
     next_due_at: datetime | None
     created_at: datetime
 
-
 class RunOut(BaseModel):
     due_at: datetime
     disposition: str
     task_id: str | None
     detail: str | None
     created_at: datetime
-
 
 def _schedule_out(schedule: Schedule) -> ScheduleOut:
     return ScheduleOut(
@@ -76,7 +71,6 @@ def _schedule_out(schedule: Schedule) -> ScheduleOut:
         created_at=schedule.created_at,
     )
 
-
 def _run_out(run: ScheduleRun) -> RunOut:
     return RunOut(
         due_at=run.due_at,
@@ -85,7 +79,6 @@ def _run_out(run: ScheduleRun) -> RunOut:
         detail=run.detail,
         created_at=run.created_at,
     )
-
 
 def build_schedules_router(
     schedules: ScheduleStore,
@@ -146,7 +139,13 @@ def build_schedules_router(
         await _require(project_id, user, write=False)
         return [_schedule_out(item) for item in await schedules.list_by_project(project_id)]
 
-    @router.get("/api/projects/{project_id}/review-schedules/{schedule_id}", summary="定时评审计划详情")
+    @router.get(
+
+        "/api/projects/{project_id}/review-schedules/{schedule_id}",
+
+        summary="定时评审计划详情",
+
+    )
     async def get_schedule(project_id: UUID, schedule_id: UUID, user: user_dep) -> ScheduleOut:
         await _require(project_id, user, write=False)
         schedule = await schedules.get(schedule_id)
@@ -154,7 +153,13 @@ def build_schedules_router(
             raise HTTPException(status_code=404, detail="评审计划不存在")
         return _schedule_out(schedule)
 
-    @router.patch("/api/projects/{project_id}/review-schedules/{schedule_id}", summary="更新定时评审计划")
+    @router.patch(
+
+        "/api/projects/{project_id}/review-schedules/{schedule_id}",
+
+        summary="更新定时评审计划",
+
+    )
     async def patch_schedule(
         project_id: UUID, schedule_id: UUID, payload: SchedulePatchRequest, user: user_dep
     ) -> ScheduleOut:
@@ -177,7 +182,13 @@ def build_schedules_router(
         )
         return _schedule_out(updated)
 
-    @router.delete("/api/projects/{project_id}/review-schedules/{schedule_id}", summary="删除定时评审计划")
+    @router.delete(
+
+        "/api/projects/{project_id}/review-schedules/{schedule_id}",
+
+        summary="删除定时评审计划",
+
+    )
     async def delete_schedule(
         project_id: UUID, schedule_id: UUID, user: user_dep
     ) -> dict[str, str]:
