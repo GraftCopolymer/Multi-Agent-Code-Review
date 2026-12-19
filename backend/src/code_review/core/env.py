@@ -25,6 +25,10 @@ class Settings(BaseModel):
     repo_credential_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")
     max_upload_bytes: int = 512_000
+    embedding_model_name: str = "Qwen/Qwen3-Embedding-0.6B"
+    embedding_device: str = "cpu"
+    qdrant_url: str = ""
+    qdrant_api_key: SecretStr = SecretStr("")
 
 
 class _EnvValues(BaseSettings):
@@ -46,6 +50,10 @@ class _EnvValues(BaseSettings):
     repo_credential_key: str | None = None
     github_token: str | None = None
     max_upload_bytes: int | None = None
+    embedding_model_name: str | None = None
+    embedding_device: str | None = None
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
 
     model_config = _ENV_CONFIG
 
@@ -94,6 +102,11 @@ def load_settings() -> Settings:
         repo_credential_key=SecretStr((values.repo_credential_key or "").strip()),
         github_token=SecretStr((values.github_token or "").strip()),
         max_upload_bytes=_optional(values.max_upload_bytes, 512_000),
+        embedding_model_name=(values.embedding_model_name or "").strip()
+        or "Qwen/Qwen3-Embedding-0.6B",
+        embedding_device=(values.embedding_device or "").strip() or "cpu",
+        qdrant_url=(values.qdrant_url or "").strip(),
+        qdrant_api_key=SecretStr((values.qdrant_api_key or "").strip()),
     )
 
 

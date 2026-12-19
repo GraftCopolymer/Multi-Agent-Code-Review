@@ -216,6 +216,7 @@ class ReviewConfig(BaseModel):
     max_input_bytes: int = 200_000
     input_context_lines: int = Field(default=3, ge=0)
     tool_policy: ToolPolicy = Field(default_factory=ToolPolicy)
+    rules_active_version: int | None = None
     dedup_enabled: bool = True
     arbitration_enabled: bool = True
     arbitration_max_rounds: int = Field(default=10, ge=1)
@@ -239,6 +240,7 @@ class AgentBatchResult(BaseModel):
     usage: TokenUsage = TokenUsage()
     prompt_versions: dict[str, str] = Field(default_factory=dict)
     rejected_count: int = 0
+    rules_used: tuple[str, ...] = ()
     tool_events: tuple[ToolEvent, ...] = ()
 
 

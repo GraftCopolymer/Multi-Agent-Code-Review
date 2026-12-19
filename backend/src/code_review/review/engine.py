@@ -1,6 +1,9 @@
 from typing import Literal
+from uuid import UUID
 
 from code_review.ingestion.diff import truncate_diff
+from code_review.knowledge.rules_tool import SearchRulesTool
+from code_review.knowledge.store import RuleStore
 from code_review.parsing.context import SourceSnapshot, build_context
 from code_review.prompting.templates import PromptLibrary
 from code_review.review.agents import run_agents
@@ -15,6 +18,7 @@ from code_review.review.contracts import (
     Severity,
 )
 from code_review.review.model import ModelClient
+from code_review.review.tooling import Tool
 
 
 class ReviewEngine:
@@ -24,9 +28,27 @@ class ReviewEngine:
         self._model = model
         self._prompts = prompts
 
-    async def review(self, snapshot: SourceSnapshot, config: ReviewConfig) -> ReviewResult:
+    async def review(
+        self,
+        snapshot: SourceSnapshot,
+        config: ReviewConfig,
+        *,
+        rules: tuple[UUID, int, RuleStore] | None = None,
+    ) -> ReviewResult:
         if config.context_level == "repository" and snapshot.repository is None:
             raise ValueError("repository 上下文等级需要仓库检出")
+        rules_used: list[str] = []
+        rules_tools: tuple[Tool, ...] = ()
+        if rules is not None:
+            bound_project_id, bound_version, bound_store = rules
+            rules_tools = (
+                SearchRulesTool(
+                    store=bound_store,
+                    project_id=bound_project_id,
+                    version=bound_version,
+                    on_chunks=lambda chunks: rules_used.extend(chunk.id for chunk in chunks),
+                ),
+            )
         budgeted, truncated = truncate_diff(
             snapshot.raw_input,
             max_bytes=config.max_input_bytes,
@@ -43,7 +65,12 @@ class ReviewEngine:
             context_level=config.context_level,
         )
         batch = await run_agents(
-            context, config, self._model, prompts=self._prompts, repository=snapshot.repository
+            context,
+            config,
+            self._model,
+            prompts=self._prompts,
+            repository=snapshot.repository,
+            rules_tools=rules_tools,
         )
         outcome = await arbitrate(
             batch.raw_findings,
@@ -65,6 +92,7 @@ class ReviewEngine:
             input_budget=config.max_input_bytes,
             input_truncated=truncated,
             input_ratio=round(actual_bytes / original_bytes, 4) if original_bytes else 1.0,
+            rules_used=tuple(dict.fromkeys(rules_used)),
             tool_events=batch.tool_events,
             raw_findings=batch.raw_findings,
             arbitration=outcome.decisions,

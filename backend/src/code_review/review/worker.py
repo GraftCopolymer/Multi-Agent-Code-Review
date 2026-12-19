@@ -7,6 +7,7 @@ from pathlib import Path
 
 import structlog
 
+from code_review.knowledge.store import RuleStore
 from code_review.persistence.events import EventStore
 from code_review.persistence.results import ResultStore, ResultWriteError
 from code_review.persistence.tasks import TaskState, TaskStore
@@ -30,6 +31,7 @@ class ReviewWorker:
         engine: ReviewEngine | None,
         canceller: CancelRegistry,
         checkout_root: Path,
+        rules_store: RuleStore | None = None,
         poll_seconds: float = 0.5,
     ) -> None:
         self._tasks = tasks
@@ -39,6 +41,7 @@ class ReviewWorker:
         self._engine = engine
         self._cancels = canceller
         self._checkout_root = checkout_root
+        self._rules_store = rules_store
         self._poll_seconds = poll_seconds
 
     async def recover(self) -> int:
@@ -94,7 +97,14 @@ class ReviewWorker:
             await self._events.append(
                 task_id, "agents_started", {"agents": sorted(config.enabled_agents)}
             )
-            result = await engine.review(snapshot, config)
+            rules: tuple[uuid.UUID, int, RuleStore] | None = None
+            if (
+                config.rules_active_version is not None
+                and task.project_id is not None
+                and self._rules_store is not None
+            ):
+                rules = (task.project_id, config.rules_active_version, self._rules_store)
+            result = await engine.review(snapshot, config, rules=rules)
             await self._events.append(
                 task_id,
                 "review_finished",

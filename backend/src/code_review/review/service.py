@@ -18,6 +18,7 @@ from code_review.ingestion.repository import (
     prepare_repository,
 )
 from code_review.ingestion.uploads import UploadStore
+from code_review.knowledge.store import RuleStore
 from code_review.parsing.context import LineAnchor, SourceFile, SourceSnapshot
 from code_review.persistence.events import EventStore
 from code_review.persistence.results import ResultStore
@@ -184,6 +185,7 @@ class ReviewService:
         uploads: UploadStore,
         snapshot_builder: SnapshotBuilder,
         model_name: str,
+        rules_store: RuleStore | None = None,
         fernet_key: str = "",
         github_token: str | None = None,
     ) -> None:
@@ -195,6 +197,7 @@ class ReviewService:
         self._uploads = uploads
         self._snapshots = snapshot_builder
         self._model_name = model_name
+        self._rules_store = rules_store
         self._fernet_key = fernet_key
         self._github_token = github_token
         self.cancels = CancelRegistry()
@@ -261,9 +264,12 @@ class ReviewService:
         context_level: Literal["diff", "files", "repository"] = (
             "repository" if request.pull_request is not None else "files"
         )
+        rules_active_version: int | None = None
         if project_id is not None:
             detail = await self._projects.get(actor.id, project_id)
             enabled = detail.config.enabled_agents
+            if self._rules_store is not None:
+                rules_active_version = await self._rules_store.active_version(project_id)
             overrides = {
                 AgentRole(name): prompt
                 for name, prompt in detail.config.agent_prompts.items()
@@ -284,6 +290,7 @@ class ReviewService:
             context_level=context_level,
             focus=request.focus,
             prompt_overrides=overrides,
+            rules_active_version=rules_active_version,
         )
 
     async def cancel(self, actor: User, task_id: UUID) -> ReviewTask:

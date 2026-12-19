@@ -7,10 +7,12 @@ import httpx
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from qdrant_client import AsyncQdrantClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from code_review.api.auth import bearer_user, build_auth_router
 from code_review.api.events import build_events_router
+from code_review.api.project_rules import build_rules_router
 from code_review.api.projects import build_invites_router, build_projects_router
 from code_review.api.reviews import build_reviews_router
 from code_review.auth.mail import MailSender, build_mail_sender
@@ -23,6 +25,10 @@ from code_review.auth.service import (
 from code_review.core.env import Settings, load_settings
 from code_review.ingestion.github import GitHubClient
 from code_review.ingestion.uploads import UploadStore
+from code_review.knowledge.store import (
+    LocalSentenceTransformerEmbedding,
+    RuleStore,
+)
 from code_review.persistence.events import EventStore
 from code_review.persistence.results import ResultStore
 from code_review.persistence.tasks import TaskStore
@@ -125,6 +131,18 @@ def create_app(
         fernet_key=settings.repo_credential_key.get_secret_value(),
         verifier=verifier,
     )
+    rules_store = RuleStore(
+        sessionmaker,
+        embedding=LocalSentenceTransformerEmbedding(
+            settings.embedding_model_name, settings.embedding_device
+        ),
+        qdrant=AsyncQdrantClient(
+            settings.qdrant_url or ":memory:",
+            api_key=settings.qdrant_api_key.get_secret_value() or None,
+        ),
+        model_name=settings.embedding_model_name,
+        rules_root=Path("runtime/rules"),
+    )
     tasks = TaskStore(sessionmaker)
     results = ResultStore(sessionmaker)
     events = EventStore(sessionmaker)
@@ -145,6 +163,7 @@ def create_app(
         uploads=uploads,
         snapshot_builder=snapshots,
         model_name=settings.llm_model_name,
+        rules_store=rules_store,
         fernet_key=settings.repo_credential_key.get_secret_value(),
         github_token=github_token,
     )
@@ -156,6 +175,7 @@ def create_app(
         engine=review_engine,
         canceller=review_service.cancels,
         checkout_root=checkout_root or Path("runtime/repos/reviews"),
+        rules_store=rules_store,
     )
     app.state.mail = mail
     app.state.tasks = tasks
@@ -168,6 +188,7 @@ def create_app(
     app.include_router(build_projects_router(projects, current_user))
     app.include_router(build_invites_router(projects, current_user))
     app.include_router(build_reviews_router(review_service, current_user, uploads))
+    app.include_router(build_rules_router(rules_store, projects, current_user))
     app.include_router(build_events_router(review_service, events, current_user))
 
     @app.exception_handler(AuthError)
