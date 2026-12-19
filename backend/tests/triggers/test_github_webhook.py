@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -275,7 +276,9 @@ async def test_untrusted_delivery_cannot_create_task(
         info = await client.get(f"/api/projects/{project_id}/webhook", headers=owner)
         assert info.json()["enabled"] is False
 
-        assert len(await app.state.tasks.list_by_project(__import__("uuid").UUID(project_id))) == 1
+        assert len((await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        ))[0]) == 1
 
 
 async def test_duplicate_delivery_and_same_pr_commit_are_idempotent(
@@ -305,7 +308,9 @@ async def test_duplicate_delivery_and_same_pr_commit_are_idempotent(
         deduplicated = [item for item in results if item["deduplicated"]]
         assert len(created) == 1 and len(deduplicated) == 1
         assert created[0]["task_id"] == deduplicated[0]["task_id"]
-        assert len(await app.state.tasks.list_by_project(__import__("uuid").UUID(project_id))) == 1
+        assert len((await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        ))[0]) == 1
 
         # 新提交且任务仍在排队 → 改写排队任务的评审版本（决策 Q11），不新建
         new_head = await _deliver(
@@ -319,7 +324,9 @@ async def test_duplicate_delivery_and_same_pr_commit_are_idempotent(
         assert new_head.json()["task_id"] == created[0]["task_id"]
         task = await app.state.tasks.get(__import__("uuid").UUID(created[0]["task_id"]))
         assert task is not None and task.target.version == HEAD_B
-        assert len(await app.state.tasks.list_by_project(__import__("uuid").UUID(project_id))) == 1
+        assert len((await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        ))[0]) == 1
 
 
 async def test_unhandled_event_returns_without_queueing(
@@ -356,7 +363,9 @@ async def test_unhandled_event_returns_without_queueing(
         assert malformed.status_code == 200
         assert malformed.json()["accepted"] is False
 
-        assert len(await app.state.tasks.list_by_project(__import__("uuid").UUID(project_id))) == 0
+        assert len((await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        ))[0]) == 0
         deliveries = await client.get(
             f"/api/projects/{project_id}/webhook/deliveries", headers=owner
         )
@@ -393,7 +402,9 @@ async def test_event_rewrites_queued_webhook_task_head(
         task = await app.state.tasks.get(__import__("uuid").UUID(task_id))
         assert task is not None and task.target.version == HEAD_B
         assert task.state is TaskState.QUEUED
-        assert len(await app.state.tasks.list_by_project(__import__("uuid").UUID(project_id))) == 1
+        assert len((await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        ))[0]) == 1
 
         events = await app.state.events.since(__import__("uuid").UUID(task_id), 0)
         changed = [event for event in events if event.event == "target_version_changed"]
@@ -435,7 +446,9 @@ async def test_same_head_already_reviewed_by_manual_task_is_deduplicated(
             "deduplicated": True,
             "task_id": str(manual_task_id),
         }
-        assert len(await app.state.tasks.list_by_project(__import__("uuid").UUID(project_id))) == 1
+        assert len((await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        ))[0]) == 1
         deliveries = (
             await client.get(f"/api/projects/{project_id}/webhook/deliveries", headers=owner)
         ).json()

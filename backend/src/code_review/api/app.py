@@ -239,7 +239,9 @@ def create_app(
     app.include_router(build_auth_router(auth))
     app.include_router(build_projects_router(projects, current_user))
     app.include_router(build_invites_router(projects, current_user))
-    app.include_router(build_reviews_router(review_service, current_user, uploads))
+    app.include_router(
+        build_reviews_router(review_service, current_user, uploads, results)
+    )
     app.include_router(build_rules_router(rules_store, projects, current_user))
     app.include_router(build_schedules_router(schedules, projects, current_user))
     app.include_router(build_webhooks_router(webhooks, projects, current_user))

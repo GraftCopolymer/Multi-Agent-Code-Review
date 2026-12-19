@@ -1,10 +1,10 @@
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import JSON, CursorResult, String, Uuid, delete
+from sqlalchemy import JSON, CursorResult, String, Uuid, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -65,6 +65,21 @@ class ResultStore:
                 )
             )
             await session.commit()
+
+    async def verdicts(self, task_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str | None]:
+        """批量取完成态任务的结论 verdict，供列表展示；无结果的任务不在返回中。"""
+        if not task_ids:
+            return {}
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        ReviewResultRecord.task_id,
+                        ReviewResultRecord.payload["conclusion"]["verdict"].as_string(),
+                    ).where(ReviewResultRecord.task_id.in_(task_ids))
+                )
+            ).all()
+        return {row[0]: row[1] for row in rows}
 
     async def get(self, task_id: UUID) -> ReviewResult | None:
         async with self._sessionmaker() as session:

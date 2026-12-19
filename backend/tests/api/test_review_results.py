@@ -3,7 +3,7 @@
 import json
 import uuid
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Any
 
 import httpx
 import pytest
@@ -38,7 +38,7 @@ def _library(tmp_path: Any) -> Any:
 
 def _findings_payload(role: AgentRole | None = None) -> str:
     roles = [role] if role is not None else list(AgentRole)
-    findings = [
+    findings: list[dict[str, object]] = [
         {
             "location": {
                 "path": "input.txt",

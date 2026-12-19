@@ -1,10 +1,10 @@
 """评审任务 API：提交、历史、详情、报告下载、取消、删除与上传。"""
 
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from code_review.auth.service import User
@@ -43,6 +43,16 @@ class TaskOut(BaseModel):
     task_id: str
     state: str
     source: str
+    trigger: str
+    requested_by: str | None
+    target_kind: str
+    target_object_key: str
+    target_version: str
+    created_at: str | None
+    started_at: str | None
+    ended_at: str | None
+    has_result: bool
+    conclusion: str | None
     config_snapshot: dict
 
 
@@ -78,16 +88,30 @@ class UploadResponse(BaseModel):
     size: int
 
 
-def _task_out(task: ReviewTask) -> TaskOut:
+def _task_out(
+    task: ReviewTask, *, conclusion: str | None, has_result: bool
+) -> TaskOut:
     return TaskOut(
         task_id=str(task.id),
         state=task.state.value,
         source=task.source,
+        trigger=task.trigger,
+        requested_by=str(task.requested_by) if task.requested_by else None,
+        target_kind=task.target.kind,
+        target_object_key=task.target.object_key,
+        target_version=task.target.version,
+        created_at=task.created_at.isoformat() if task.created_at else None,
+        started_at=task.started_at.isoformat() if task.started_at else None,
+        ended_at=task.ended_at.isoformat() if task.ended_at else None,
+        has_result=has_result,
+        conclusion=conclusion,
         config_snapshot=task.config_snapshot,
     )
 
 
-def _task_detail_out(task: ReviewTask) -> TaskDetailOut:
+def _task_detail_out(
+    task: ReviewTask, *, conclusion: str | None, has_result: bool
+) -> TaskDetailOut:
     return TaskDetailOut(
         task_id=str(task.id),
         state=task.state.value,
@@ -96,8 +120,11 @@ def _task_detail_out(task: ReviewTask) -> TaskDetailOut:
         requested_by=str(task.requested_by) if task.requested_by else None,
         trigger=task.trigger,
         project_id=str(task.project_id) if task.project_id else None,
+        created_at=task.created_at.isoformat() if task.created_at else None,
         started_at=task.started_at.isoformat() if task.started_at else None,
         ended_at=task.ended_at.isoformat() if task.ended_at else None,
+        has_result=has_result,
+        conclusion=conclusion,
         target_kind=task.target.kind,
         target_object_key=task.target.object_key,
         target_version=task.target.version,
@@ -130,6 +157,7 @@ def build_reviews_router(
     service: ReviewService,
     current_user: Callable[[None], Awaitable[User]],
     uploads: UploadStore,
+    results: Any,
 ) -> APIRouter:
     router = APIRouter(tags=["reviews"])
     user_dep = Annotated[User, Depends(current_user)]
@@ -146,14 +174,30 @@ def build_reviews_router(
             raise _translate(exc, 403) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return _task_out(task)
+        return _task_out(task, conclusion=None, has_result=False)
 
-    @router.get("/api/projects/{project_id}/reviews", response_model=list[TaskOut])
-    async def list_project_reviews(project_id: UUID, user: user_dep) -> list[TaskOut]:
+    @router.get("/api/projects/{project_id}/reviews")
+    async def list_project_reviews(
+        project_id: UUID,
+        user: user_dep,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict:
+        """项目评审历史：按创建时间倒序分页，附结论与触发方式。"""
         try:
-            return [_task_out(task) for task in await service.list_for_project(user, project_id)]
+            tasks, total = await service.list_for_project(
+                user, project_id, limit=limit, offset=offset
+            )
         except TaskAccessDeniedError as exc:
             raise _translate(exc, 403) from exc
+        verdicts = await results.verdicts([task.id for task in tasks])
+        return {
+            "items": [
+                _task_out(task, conclusion=verdicts.get(task.id), has_result=task.id in verdicts)
+                for task in tasks
+            ],
+            "total": total,
+        }
 
     @router.post("/api/quick-reviews", response_model=TaskOut)
     async def submit_quick_review(payload: QuickReviewRequest, user: user_dep) -> TaskOut:
@@ -161,20 +205,36 @@ def build_reviews_router(
             task = await service.submit(user, _submit_request(payload))
         except (QuickReviewSourceError, ValueError) as exc:
             raise _translate(exc, 400) from exc
-        return _task_out(task)
+        return _task_out(task, conclusion=None, has_result=False)
 
-    @router.get("/api/quick-reviews", response_model=list[TaskOut])
-    async def list_quick_reviews(user: user_dep) -> list[TaskOut]:
-        return [_task_out(task) for task in await service.list_for_user(user)]
+    @router.get("/api/quick-reviews")
+    async def list_quick_reviews(
+        user: user_dep,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict:
+        """个人快速评审历史：按创建时间倒序分页。"""
+        tasks, total = await service.list_for_user(user, limit=limit, offset=offset)
+        return {
+            "items": [
+                _task_out(task, conclusion=None, has_result=False) for task in tasks
+            ],
+            "total": total,
+        }
 
     @router.get("/api/reviews/{task_id}", response_model=TaskDetailOut)
     async def get_review(task_id: UUID, user: user_dep) -> TaskDetailOut:
+        """任务详情：目标、触发方式、时间线与结论摘要。"""
         try:
-            return _task_detail_out(await service.get(user, task_id))
+            task = await service.get(user, task_id)
         except TaskNotFoundError as exc:
             raise _translate(exc, 404) from exc
         except TaskAccessDeniedError as exc:
             raise _translate(exc, 404) from exc
+        verdicts = await results.verdicts([task.id])
+        return _task_detail_out(
+            task, conclusion=verdicts.get(task.id), has_result=task.id in verdicts
+        )
 
     @router.get("/api/reviews/{task_id}/result", response_model=ReviewResult)
     async def review_result(task_id: UUID, user: user_dep) -> ReviewResult:

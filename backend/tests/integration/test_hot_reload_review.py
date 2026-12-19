@@ -369,7 +369,10 @@ async def test_running_webhook_task_absorbs_new_head_end_to_end(
             names = [item.name for item in checkout_root.iterdir()]
             assert all(name.endswith(head_b[:12]) for name in names)
 
-        assert len(await app.state.tasks.list_by_project(uuid.UUID(project_id))) == 1
+        tasks_page = await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        )
+        assert len(tasks_page[0]) == 1
 
 
 async def test_overflow_head_creates_followup_after_success(
@@ -411,7 +414,11 @@ async def test_overflow_head_creates_followup_after_success(
         task = await app.state.tasks.get(task_id)
         assert task is not None and task.state in (TaskState.COMPLETED, TaskState.PARTIAL)
 
-        tasks = await app.state.tasks.list_by_project(uuid.UUID(project_id))
+        tasks = (
+            await app.state.tasks.list_by_project(
+                uuid.UUID(project_id), limit=200, offset=0
+            )
+        )[0]
         assert len(tasks) == 2
         followup = next(item for item in tasks if item.id != task_id)
         assert followup.trigger == "webhook"
@@ -445,7 +452,10 @@ async def test_no_followup_after_failed_task(
         again = await _deliver(client, project_id, secret, head=head_a)
         assert again.json()["accepted"] is True
         assert again.json()["task_id"] != str(task_id)
-        assert len(await app.state.tasks.list_by_project(uuid.UUID(project_id))) == 2
+        tasks_page = await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        )
+        assert len(tasks_page[0]) == 2
 
 
 async def test_pending_before_agents_start_is_applied_without_running_old_head(
@@ -498,4 +508,7 @@ async def test_pending_before_agents_start_is_applied_without_running_old_head(
         by_head = {item["head_sha"]: item for item in deliveries}
         assert by_head[head_a]["status"] == "superseded"
         assert by_head[head_b]["status"] == "accepted"
-        assert len(await app.state.tasks.list_by_project(uuid.UUID(project_id))) == 1
+        tasks_page = await app.state.tasks.list_by_project(
+            uuid.UUID(project_id), limit=200, offset=0
+        )
+        assert len(tasks_page[0]) == 1

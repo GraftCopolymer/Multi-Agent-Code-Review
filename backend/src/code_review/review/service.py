@@ -408,13 +408,17 @@ class ReviewService:
     async def get(self, actor: User, task_id: UUID) -> ReviewTask:
         return await self._require_task(actor, task_id)
 
-    async def list_for_project(self, actor: User, project_id: UUID) -> list[ReviewTask]:
+    async def list_for_project(
+        self, actor: User, project_id: UUID, *, limit: int, offset: int
+    ) -> tuple[list[ReviewTask], int]:
         if await self._projects.actor_role(actor.id, project_id) is None:
             raise TaskAccessDeniedError()
-        return await self._tasks.list_by_project(project_id)
+        return await self._tasks.list_by_project(project_id, limit=limit, offset=offset)
 
-    async def list_for_user(self, actor: User) -> list[ReviewTask]:
-        return await self._tasks.list_by_user(actor.id)
+    async def list_for_user(
+        self, actor: User, *, limit: int, offset: int
+    ) -> tuple[list[ReviewTask], int]:
+        return await self._tasks.list_by_user(actor.id, limit=limit, offset=offset)
 
     async def result_of(self, actor: User, task_id: UUID) -> ReviewResult | None:
         """结构化评审结果；无权限按详情口径抛错，未生成返回 None。"""

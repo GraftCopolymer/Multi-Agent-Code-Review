@@ -203,7 +203,7 @@ async def _finish(
 
 
 async def _task_count(world: World) -> int:
-    return len(await world.tasks.list_by_project(world.project.id))
+    return len((await world.tasks.list_by_project(world.project.id, limit=200, offset=0))[0])
 
 
 async def _task(world: World, task_id: uuid.UUID | None) -> Any:

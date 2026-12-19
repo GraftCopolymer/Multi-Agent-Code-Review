@@ -55,6 +55,7 @@ class ReviewTask(BaseModel):
     config_snapshot: dict[str, Any]
     input_json: dict[str, Any] | None = None
     state: TaskState
+    created_at: datetime | None = None
     started_at: datetime | None
     ended_at: datetime | None
 

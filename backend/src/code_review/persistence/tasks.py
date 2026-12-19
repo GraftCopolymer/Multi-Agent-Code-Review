@@ -4,7 +4,19 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import JSON, CursorResult, String, Update, Uuid, case, delete, select, update
+from sqlalchemy import (
+    JSON,
+    CursorResult,
+    String,
+    Update,
+    Uuid,
+    and_,
+    case,
+    delete,
+    func,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -44,6 +56,7 @@ class ReviewTaskRecord(Base):
     config_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     input_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
@@ -61,6 +74,7 @@ def _to_record(task: ReviewTask) -> ReviewTaskRecord:
         config_snapshot=task.config_snapshot,
         input_json=task.input_json,
         state=task.state.value,
+        created_at=task.created_at,
         started_at=task.started_at,
         ended_at=task.ended_at,
     )
@@ -81,6 +95,7 @@ def _to_model(record: ReviewTaskRecord) -> ReviewTask:
         config_snapshot=record.config_snapshot,
         input_json=record.input_json,
         state=TaskState(record.state),
+        created_at=record.created_at,
         started_at=record.started_at,
         ended_at=record.ended_at,
     )
@@ -143,6 +158,7 @@ class TaskStore:
             config_snapshot=draft.config_snapshot,
             input_json=draft.input_json,
             state=TaskState.QUEUED,
+            created_at=self._clock(),
             started_at=None,
             ended_at=None,
         )
@@ -167,38 +183,65 @@ class TaskStore:
             )
             await session.commit()
 
-    async def list_by_project(self, project_id: UUID) -> list[ReviewTask]:
+    async def list_by_project(
+        self, project_id: UUID, *, limit: int, offset: int
+    ) -> tuple[list[ReviewTask], int]:
         async with self._sessionmaker() as session:
+            total = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(ReviewTaskRecord)
+                    .where(ReviewTaskRecord.project_id == project_id)
+                )
+            ).scalar_one()
             records = (
                 (
                     await session.execute(
                         select(ReviewTaskRecord)
                         .where(ReviewTaskRecord.project_id == project_id)
-                        .order_by(ReviewTaskRecord.id.desc())
+                        .order_by(
+                            ReviewTaskRecord.created_at.desc().nulls_last(),
+                            ReviewTaskRecord.started_at.desc().nulls_last(),
+                        )
+                        .limit(limit)
+                        .offset(offset)
                     )
                 )
                 .scalars()
                 .all()
             )
-        return [_to_model(record) for record in records]
+        return [_to_model(record) for record in records], int(total)
 
-    async def list_by_user(self, user_id: UUID) -> list[ReviewTask]:
+    async def list_by_user(
+        self, user_id: UUID, *, limit: int, offset: int
+    ) -> tuple[list[ReviewTask], int]:
+        scope = and_(
+            ReviewTaskRecord.requested_by == user_id,
+            ReviewTaskRecord.project_id.is_(None),
+        )
         async with self._sessionmaker() as session:
+            total = (
+                await session.execute(
+                    select(func.count()).select_from(ReviewTaskRecord).where(scope)
+                )
+            ).scalar_one()
             records = (
                 (
                     await session.execute(
                         select(ReviewTaskRecord)
-                        .where(
-                            ReviewTaskRecord.requested_by == user_id,
-                            ReviewTaskRecord.project_id.is_(None),
+                        .where(scope)
+                        .order_by(
+                            ReviewTaskRecord.created_at.desc().nulls_last(),
+                            ReviewTaskRecord.started_at.desc().nulls_last(),
                         )
-                        .order_by(ReviewTaskRecord.id.desc())
+                        .limit(limit)
+                        .offset(offset)
                     )
                 )
                 .scalars()
                 .all()
             )
-        return [_to_model(record) for record in records]
+        return [_to_model(record) for record in records], int(total)
 
     async def latest_successful_review(
         self, project_id: UUID, object_key: str
