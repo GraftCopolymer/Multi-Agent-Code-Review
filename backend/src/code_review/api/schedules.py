@@ -23,6 +23,7 @@ from code_review.triggers.schedules import (
     ScheduleTarget,
 )
 
+
 class ScheduleCreateRequest(BaseModel):
     target: ScheduleTarget | None = None
     cadence: ScheduleCadence
@@ -71,6 +72,7 @@ def _schedule_out(schedule: Schedule) -> ScheduleOut:
         created_at=schedule.created_at,
     )
 
+
 def _run_out(run: ScheduleRun) -> RunOut:
     return RunOut(
         due_at=run.due_at,
@@ -79,6 +81,7 @@ def _run_out(run: ScheduleRun) -> RunOut:
         detail=run.detail,
         created_at=run.created_at,
     )
+
 
 def build_schedules_router(
     schedules: ScheduleStore,

@@ -17,6 +17,7 @@ from code_review.triggers.github_webhook import (
     WebhookUnauthorizedError,
 )
 
+
 class WebhookResultOut(BaseModel):
     accepted: bool
     deduplicated: bool
@@ -38,6 +39,7 @@ def _result_out(result: WebhookResult) -> WebhookResultOut:
         deduplicated=result.deduplicated,
         task_id=str(result.task_id) if result.task_id else None,
     )
+
 
 def build_webhooks_router(
     webhooks: WebhookService,
