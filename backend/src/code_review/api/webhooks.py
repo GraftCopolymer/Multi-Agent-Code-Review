@@ -52,7 +52,7 @@ def build_webhooks_router(
 ) -> APIRouter:
     router = APIRouter(tags=["webhooks"])
 
-    @router.post("/api/webhooks/github/{project_id}")
+    @router.post("/api/webhooks/github/{project_id}", summary="GitHub Webhook 投递入口")
     async def deliver(project_id: UUID, request: Request) -> Response:
         raw_body = await request.body()
         try:
@@ -77,7 +77,7 @@ def build_webhooks_router(
         if not allowed:
             raise ProjectAccessError()
 
-    @router.get("/api/projects/{project_id}/webhook", response_model=WebhookInfoOut)
+    @router.get("/api/projects/{project_id}/webhook", response_model=WebhookInfoOut, summary="Webhook 状态与回调地址")
     async def webhook_info(project_id: UUID, user: user_dep) -> WebhookInfoOut:
         await _require(project_id, user, write=False)
         return WebhookInfoOut(
@@ -85,18 +85,18 @@ def build_webhooks_router(
             callback_path=f"/api/webhooks/github/{project_id}",
         )
 
-    @router.post("/api/projects/{project_id}/webhook/secret", response_model=WebhookSecretOut)
+    @router.post("/api/projects/{project_id}/webhook/secret", response_model=WebhookSecretOut, summary="生成或重置 Webhook secret")
     async def create_secret(project_id: UUID, user: user_dep) -> WebhookSecretOut:
         await _require(project_id, user, write=True)
         return WebhookSecretOut(secret=await webhooks.generate_secret(project_id, user.id))
 
-    @router.delete("/api/projects/{project_id}/webhook/secret", response_model=StatusOut)
+    @router.delete("/api/projects/{project_id}/webhook/secret", response_model=StatusOut, summary="停用 Webhook")
     async def disable_webhook(project_id: UUID, user: user_dep) -> StatusOut:
         await _require(project_id, user, write=True)
         await webhooks.disable(project_id)
         return StatusOut(status="disabled")
 
-    @router.get("/api/projects/{project_id}/webhook/deliveries")
+    @router.get("/api/projects/{project_id}/webhook/deliveries", summary="投递记录列表")
     async def deliveries(project_id: UUID, user: user_dep) -> list[dict]:
         await _require(project_id, user, write=False)
         return await webhooks.list_deliveries(project_id)

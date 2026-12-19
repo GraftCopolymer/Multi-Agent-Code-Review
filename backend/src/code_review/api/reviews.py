@@ -162,7 +162,7 @@ def build_reviews_router(
     router = APIRouter(tags=["reviews"])
     user_dep = Annotated[User, Depends(current_user)]
 
-    @router.post("/api/projects/{project_id}/reviews", response_model=TaskOut)
+    @router.post("/api/projects/{project_id}/reviews", response_model=TaskOut, summary="发起项目评审")
     async def submit_project_review(
         project_id: UUID, payload: SubmitReviewRequest, user: user_dep
     ) -> TaskOut:
@@ -176,7 +176,7 @@ def build_reviews_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _task_out(task, conclusion=None, has_result=False)
 
-    @router.get("/api/projects/{project_id}/reviews")
+    @router.get("/api/projects/{project_id}/reviews", summary="项目评审历史（分页）")
     async def list_project_reviews(
         project_id: UUID,
         user: user_dep,
@@ -199,7 +199,7 @@ def build_reviews_router(
             "total": total,
         }
 
-    @router.post("/api/quick-reviews", response_model=TaskOut)
+    @router.post("/api/quick-reviews", response_model=TaskOut, summary="发起个人快速评审")
     async def submit_quick_review(payload: QuickReviewRequest, user: user_dep) -> TaskOut:
         try:
             task = await service.submit(user, _submit_request(payload))
@@ -207,7 +207,7 @@ def build_reviews_router(
             raise _translate(exc, 400) from exc
         return _task_out(task, conclusion=None, has_result=False)
 
-    @router.get("/api/quick-reviews")
+    @router.get("/api/quick-reviews", summary="个人快速评审历史（分页）")
     async def list_quick_reviews(
         user: user_dep,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -222,7 +222,7 @@ def build_reviews_router(
             "total": total,
         }
 
-    @router.get("/api/reviews/{task_id}", response_model=TaskDetailOut)
+    @router.get("/api/reviews/{task_id}", response_model=TaskDetailOut, summary="任务详情")
     async def get_review(task_id: UUID, user: user_dep) -> TaskDetailOut:
         """任务详情：目标、触发方式、时间线与结论摘要。"""
         try:
@@ -236,7 +236,7 @@ def build_reviews_router(
             task, conclusion=verdicts.get(task.id), has_result=task.id in verdicts
         )
 
-    @router.get("/api/reviews/{task_id}/result", response_model=ReviewResult)
+    @router.get("/api/reviews/{task_id}/result", response_model=ReviewResult, summary="结构化评审结果")
     async def review_result(task_id: UUID, user: user_dep) -> ReviewResult:
         """结构化评审结果：最终问题、原始意见、仲裁记录与覆盖范围。
 
@@ -253,7 +253,7 @@ def build_reviews_router(
         # 正文与 diff 单独走 files/diff 接口，控制此载荷大小
         return result.model_copy(update={"file_bodies": {}, "input_diff": ""})
 
-    @router.get("/api/reviews/{task_id}/files", response_model=FileSnapshotOut)
+    @router.get("/api/reviews/{task_id}/files", response_model=FileSnapshotOut, summary="按路径取变更文件快照")
     async def review_file(task_id: UUID, path: str, user: user_dep) -> FileSnapshotOut:
         """按路径返回评审变更文件的内容与变更行号（来自持久化的文件快照）。"""
         try:
@@ -272,7 +272,7 @@ def build_reviews_router(
             changed_lines=list(meta.changed_lines) if meta else [],
         )
 
-    @router.get("/api/reviews/{task_id}/diff")
+    @router.get("/api/reviews/{task_id}/diff", summary="评审实际使用的 diff 文本")
     async def review_diff(task_id: UUID, user: user_dep) -> Response:
         """评审实际使用的 diff 文本（与报告截断标注一致，text/plain）。"""
         try:
@@ -289,7 +289,7 @@ def build_reviews_router(
             headers={"Content-Disposition": "inline"},
         )
 
-    @router.get("/api/reviews/{task_id}/report.md")
+    @router.get("/api/reviews/{task_id}/report.md", summary="下载 Markdown 报告")
     async def download_report(task_id: UUID, user: user_dep) -> Response:
         try:
             report = await service.report_markdown(user, task_id)
@@ -303,7 +303,7 @@ def build_reviews_router(
             headers={"Content-Disposition": "attachment"},
         )
 
-    @router.post("/api/reviews/{task_id}/cancel", response_model=CancelResponse)
+    @router.post("/api/reviews/{task_id}/cancel", response_model=CancelResponse, summary="取消评审任务")
     async def cancel_review(task_id: UUID, user: user_dep) -> CancelResponse:
         try:
             task = await service.cancel(user, task_id)
@@ -313,7 +313,7 @@ def build_reviews_router(
             raise _translate(exc, 404) from exc
         return CancelResponse(state=task.state.value)
 
-    @router.delete("/api/reviews/{task_id}", response_model=DeleteResponse)
+    @router.delete("/api/reviews/{task_id}", response_model=DeleteResponse, summary="删除评审任务")
     async def delete_review(task_id: UUID, user: user_dep) -> DeleteResponse:
         try:
             await service.delete(user, task_id)
@@ -323,7 +323,7 @@ def build_reviews_router(
             raise _translate(exc, 403) from exc
         return DeleteResponse(status="deleted")
 
-    @router.post("/api/uploads", response_model=UploadResponse)
+    @router.post("/api/uploads", response_model=UploadResponse, summary="上传代码文件")
     async def upload_file(
         user: user_dep,
         file: Annotated[UploadFile, File(...)],

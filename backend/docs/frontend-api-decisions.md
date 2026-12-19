@@ -43,8 +43,18 @@
 - 迁移 `0009`：`review_tasks.created_at`（UTC，可空；存量回填 `started_at`）。
 - 结果写入路径：`engine.review` 组装三字段 → `ResultStore.save` 随 payload 落库。
 
-## 提交切分（TDD）
+## 提交切分（TDD，2026-12-19 全部完成）
 
 1. `feat: expose structured review results and file contents`（result/files/diff + 契约扩展 + TaskDetail 字段）
 2. `feat: add pagination and task list fields`（迁移 0009 + 分页 + 列表字段）
-3. `feat: add session introspection and invite management`（me/logout + 邀请列表/撤销）+ 本清单定稿
+3. `feat: add session introspection and invite management`（me/logout + 邀请列表/撤销）
+4. summary 与文档：全部 49 个端点补中文 `summary`，OpenAPI（`/docs`）验证零缺失；路由全部 `async def`（驱动全异步）。
+
+> **状态**：已交付。测试规模：新增 19 项（结果/文件/diff 6、分页 4、会话/邀请 5、既有回归补充 4），全量 236 passed；ruff / mypy（strict）/ 迁移链 0001–0009 空库验证通过。澄清中 Q3 修订：diff 接口由"暂缓"改为**必须**（前端确认需要），已随第 1 提交实现。
+
+## 交接注意（前端开工时）
+
+- 发起人显示：任务列表 `requested_by` 为 UUID，用 `GET members` 映射 username；`requested_by=null` 时按 `trigger` 显示"定时计划"（scheduled）/"GitHub Webhook"（webhook）。
+- 执行页：`GET /api/reviews/{id}/events` 为 SSE，`completed/partial/failed/cancelled` 事件后流结束；回看历史任务同样可用。
+- ResultPage 数据流：`result`（结构化字段）→ `files?path=`（代码面板按需取内容）→ `diff`（Monaco Diff 视图）→ `report.md`（下载按钮）。
+- 邀请链接管理：创建响应含 `invite_id`；列表含 `status`（pending/redeemed）与 `redeemed_by`；撤销仅限 pending。

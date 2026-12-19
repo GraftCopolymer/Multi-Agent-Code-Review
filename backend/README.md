@@ -10,6 +10,10 @@ PR 评审的 diff 与源文件来自本地无 blob 检出（`docs/local-diff.md`
 
 服务主机需安装 Git：PR 评审基于本地无 blob 检出计算 diff（见 `docs/local-diff.md`）。
 
+## API 文档
+
+应用自带 OpenAPI 文档：`/docs`（Swagger UI）与 `/redoc`。全部 49 个端点带中文 `summary`，`response_model` 标注齐全，路由统一 `async def`。前端接口清单与数据流见 `docs/frontend-api-decisions.md`。
+
 ## 本地命令
 
 工程本身已是可安装包（`uv sync` 时以 editable 方式装入 `.venv`），因此 `code_review.*` 的 import 在任何运行方式下都能解析，无需 `PYTHONPATH=src`。

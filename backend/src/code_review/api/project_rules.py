@@ -64,7 +64,7 @@ def build_rules_router(
         if role is ProjectRole.MEMBER:
             raise HTTPException(status_code=403, detail="无权执行该操作")
 
-    @router.put("/{project_id}/rules", response_model=RulesUploadOut)
+    @router.put("/{project_id}/rules", response_model=RulesUploadOut, summary="上传团队规范文档")
     async def upload_rules(
         project_id: UUID,
         user: user_dep,
@@ -95,7 +95,7 @@ def build_rules_router(
             raise _translate(exc, 400) from exc
         return RulesUploadOut(version=version, chunks=chunks)
 
-    @router.get("/{project_id}/rules", response_model=RulesListOut)
+    @router.get("/{project_id}/rules", response_model=RulesListOut, summary="团队规范文档列表")
     async def list_rules(project_id: UUID, user: user_dep) -> RulesListOut:
         role = await projects.actor_role(user.id, project_id)
         if role is None:
@@ -115,7 +115,7 @@ def build_rules_router(
             ],
         )
 
-    @router.patch("/{project_id}/rules/active", response_model=StatusResponse)
+    @router.patch("/{project_id}/rules/active", response_model=StatusResponse, summary="切换生效规范版本")
     async def activate_rules(
         project_id: UUID, payload: ActiveVersionRequest, user: user_dep
     ) -> StatusResponse:
@@ -125,7 +125,7 @@ def build_rules_router(
             raise HTTPException(status_code=404, detail="规范版本不存在")
         return StatusResponse(status="activated")
 
-    @router.delete("/{project_id}/rules/{doc_id}", response_model=StatusResponse)
+    @router.delete("/{project_id}/rules/{doc_id}", response_model=StatusResponse, summary="删除规范版本")
     async def delete_rules(project_id: UUID, doc_id: UUID, user: user_dep) -> StatusResponse:
         try:
             await require_writer(user, project_id)

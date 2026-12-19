@@ -112,7 +112,7 @@ def build_schedules_router(
             )
         return ScheduleTarget(kind="branch", ref=link.default_branch)
 
-    @router.post("/api/projects/{project_id}/review-schedules", response_model=ScheduleOut)
+    @router.post("/api/projects/{project_id}/review-schedules", response_model=ScheduleOut, summary="创建定时评审计划")
     async def create_schedule(
         project_id: UUID, payload: ScheduleCreateRequest, user: user_dep
     ) -> ScheduleOut:
@@ -133,12 +133,12 @@ def build_schedules_router(
         )
         return _schedule_out(schedule)
 
-    @router.get("/api/projects/{project_id}/review-schedules", response_model=list[ScheduleOut])
+    @router.get("/api/projects/{project_id}/review-schedules", response_model=list[ScheduleOut], summary="定时评审计划列表")
     async def list_schedules(project_id: UUID, user: user_dep) -> list[ScheduleOut]:
         await _require(project_id, user, write=False)
         return [_schedule_out(item) for item in await schedules.list_by_project(project_id)]
 
-    @router.get("/api/projects/{project_id}/review-schedules/{schedule_id}")
+    @router.get("/api/projects/{project_id}/review-schedules/{schedule_id}", summary="定时评审计划详情")
     async def get_schedule(project_id: UUID, schedule_id: UUID, user: user_dep) -> ScheduleOut:
         await _require(project_id, user, write=False)
         schedule = await schedules.get(schedule_id)
@@ -146,7 +146,7 @@ def build_schedules_router(
             raise HTTPException(status_code=404, detail="评审计划不存在")
         return _schedule_out(schedule)
 
-    @router.patch("/api/projects/{project_id}/review-schedules/{schedule_id}")
+    @router.patch("/api/projects/{project_id}/review-schedules/{schedule_id}", summary="更新定时评审计划")
     async def patch_schedule(
         project_id: UUID, schedule_id: UUID, payload: SchedulePatchRequest, user: user_dep
     ) -> ScheduleOut:
@@ -169,7 +169,7 @@ def build_schedules_router(
         )
         return _schedule_out(updated)
 
-    @router.delete("/api/projects/{project_id}/review-schedules/{schedule_id}")
+    @router.delete("/api/projects/{project_id}/review-schedules/{schedule_id}", summary="删除定时评审计划")
     async def delete_schedule(
         project_id: UUID, schedule_id: UUID, user: user_dep
     ) -> dict[str, str]:
@@ -180,7 +180,7 @@ def build_schedules_router(
         await schedules.delete(schedule_id)
         return {"status": "deleted"}
 
-    @router.get("/api/projects/{project_id}/review-schedules/{schedule_id}/runs")
+    @router.get("/api/projects/{project_id}/review-schedules/{schedule_id}/runs", summary="计划到期执行记录")
     async def list_schedule_runs(
         project_id: UUID, schedule_id: UUID, user: user_dep
     ) -> list[RunOut]:

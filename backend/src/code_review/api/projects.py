@@ -126,7 +126,7 @@ def build_projects_router(
     user_dep = Annotated[User, Depends(current_user)]
     router = APIRouter(prefix="/api/projects", tags=["projects"])
 
-    @router.post("", response_model=ProjectDetailOut)
+    @router.post("", response_model=ProjectDetailOut, summary="创建项目")
     async def create_project(
         payload: CreateProjectRequest, user: user_dep
     ) -> ProjectDetailOut:
@@ -134,7 +134,7 @@ def build_projects_router(
         detail = await projects.get(user.id, project.id)
         return _project_out(detail)
 
-    @router.get("", response_model=list[ProjectOut])
+    @router.get("", response_model=list[ProjectOut], summary="当前用户的项目列表")
     async def list_projects(user: user_dep) -> list[ProjectOut]:
         summaries = await projects.list_for_user(user.id)
         return [
@@ -147,11 +147,11 @@ def build_projects_router(
             for summary in summaries
         ]
 
-    @router.get("/{project_id}", response_model=ProjectDetailOut)
+    @router.get("/{project_id}", response_model=ProjectDetailOut, summary="项目详情（含配置与仓库）")
     async def get_project(project_id: UUID, user: user_dep) -> ProjectDetailOut:
         return _project_out(await projects.get(user.id, project_id))
 
-    @router.patch("/{project_id}/config", response_model=ProjectDetailOut)
+    @router.patch("/{project_id}/config", response_model=ProjectDetailOut, summary="更新项目评审配置")
     async def update_config(
         project_id: UUID,
         payload: ProjectConfigRequest,
@@ -162,7 +162,7 @@ def build_projects_router(
         )
         return _project_out(await projects.get(user.id, project_id))
 
-    @router.post("/{project_id}/repository/verify", response_model=RepositoryOut)
+    @router.post("/{project_id}/repository/verify", response_model=RepositoryOut, summary="验证 GitHub 仓库可访问")
     async def verify_repository(
         project_id: UUID,
         payload: SaveRepositoryRequest,
@@ -178,7 +178,7 @@ def build_projects_router(
             owner=link.owner, repo=link.repo, default_branch=link.default_branch
         )
 
-    @router.put("/{project_id}/repository", response_model=RepositoryOut)
+    @router.put("/{project_id}/repository", response_model=RepositoryOut, summary="保存仓库配置并加密凭证")
     async def save_repository(
         project_id: UUID,
         payload: SaveRepositoryRequest,
@@ -194,7 +194,7 @@ def build_projects_router(
             owner=link.owner, repo=link.repo, default_branch=link.default_branch
         )
 
-    @router.get("/{project_id}/members")
+    @router.get("/{project_id}/members", summary="项目成员列表")
     async def list_members(project_id: UUID, user: user_dep) -> list[dict]:
         members = await projects.list_members(user.id, project_id)
         return [
@@ -207,14 +207,14 @@ def build_projects_router(
             for member in members
         ]
 
-    @router.delete("/{project_id}/members/{user_id}", response_model=StatusResponse)
+    @router.delete("/{project_id}/members/{user_id}", response_model=StatusResponse, summary="移除项目成员")
     async def remove_member(
         project_id: UUID, user_id: UUID, user: user_dep
     ) -> StatusResponse:
         await projects.remove_member(user.id, project_id, user_id)
         return StatusResponse(status="removed")
 
-    @router.patch("/{project_id}/members/{user_id}", response_model=StatusResponse)
+    @router.patch("/{project_id}/members/{user_id}", response_model=StatusResponse, summary="调整成员角色")
     async def change_role(
         project_id: UUID,
         user_id: UUID,
@@ -224,7 +224,7 @@ def build_projects_router(
         await projects.change_role(user.id, project_id, user_id, ProjectRole(payload.role))
         return StatusResponse(status="updated")
 
-    @router.post("/{project_id}/invites", response_model=InviteCreatedResponse)
+    @router.post("/{project_id}/invites", response_model=InviteCreatedResponse, summary="生成一次性邀请链接")
     async def create_invite(
         project_id: UUID, payload: InviteRequest, user: user_dep
     ) -> InviteCreatedResponse:
@@ -234,7 +234,7 @@ def build_projects_router(
         )
         return InviteCreatedResponse(invite_id=str(invite_id), token=token)
 
-    @router.get("/{project_id}/invites", response_model=list[InviteOut])
+    @router.get("/{project_id}/invites", response_model=list[InviteOut], summary="邀请列表")
     async def list_invites(project_id: UUID, user: user_dep) -> list[InviteOut]:
         """邀请列表：未兑换与已兑换（含兑换人）按创建时间倒序。"""
         invites = await projects.list_invites(user.id, project_id)
@@ -258,7 +258,7 @@ def build_projects_router(
             for item in invites
         ]
 
-    @router.delete("/{project_id}/invites/{invite_id}", response_model=StatusResponse)
+    @router.delete("/{project_id}/invites/{invite_id}", response_model=StatusResponse, summary="撤销未兑换邀请")
     async def revoke_invite(
         project_id: UUID, invite_id: UUID, user: user_dep
     ) -> StatusResponse:
@@ -271,7 +271,7 @@ def build_projects_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return StatusResponse(status="revoked")
 
-    @router.delete("/{project_id}", response_model=StatusResponse)
+    @router.delete("/{project_id}", response_model=StatusResponse, summary="删除项目")
     async def delete_project(project_id: UUID, user: user_dep) -> StatusResponse:
         await projects.delete_project(user.id, project_id)
         return StatusResponse(status="deleted")

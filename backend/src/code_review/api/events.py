@@ -25,7 +25,7 @@ def build_events_router(
     router = APIRouter(tags=["events"])
     user_dep = Annotated[User, Depends(current_user)]
 
-    @router.get("/api/reviews/{task_id}/events")
+    @router.get("/api/reviews/{task_id}/events", summary="评审进度事件流（SSE）")
     async def stream_events(task_id: UUID, user: user_dep) -> StreamingResponse:
         try:
             await service.get(user, task_id)
