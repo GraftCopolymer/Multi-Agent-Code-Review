@@ -23,12 +23,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
-from code_review.ingestion.github import canonical_pr_url
+from code_review.ingestion.github import canonical_pr_url, parse_pr_url
 from code_review.persistence.db import UtcDateTime, utcnow
 from code_review.persistence.tasks import Base, ReviewTaskRecord, build_record
 from code_review.projects.credentials import RepoCredential, decrypt_credential, encrypt_credential
 from code_review.projects.service import ProjectService
-from code_review.review.contracts import ReviewDraft, ReviewTarget
+from code_review.review.contracts import TERMINAL_STATES, ReviewDraft, ReviewTarget, TaskState
 from code_review.review.reload import HotReloadRegistry
 
 logger = structlog.get_logger()
@@ -219,36 +219,68 @@ class WebhookService:
             if mutated:
                 return WebhookResult(accepted=True, task_id=live.id)
             live = None
-        if (
-            live is not None
-            and live.state.value == "running"
-            and self._reloads.push(live.id, head)
-        ):
-            await self._record_delivery(
-                project_id,
-                repo_id,
-                pr_number,
-                head,
-                action,
-                delivery_id,
-                status="accepted",
-                task_id=live.id,
-            )
-            return WebhookResult(accepted=True, task_id=live.id)
-        # 同 head 已有未结束任务的投递 → 去重
+        if live is not None and live.state.value == "running":
+            pending = self._reloads.peek(live.id)
+            if head == live.target.version and pending in (None, head):
+                # 同 head 已在评审中：幂等去重，不重复登记
+                await self._record_delivery(
+                    project_id,
+                    repo_id,
+                    pr_number,
+                    head,
+                    action,
+                    delivery_id,
+                    status="deduplicated",
+                    task_id=live.id,
+                )
+                return WebhookResult(accepted=True, deduplicated=True, task_id=live.id)
+            if self._reloads.push(live.id, head):
+                try:
+                    await self._record_delivery(
+                        project_id,
+                        repo_id,
+                        pr_number,
+                        head,
+                        action,
+                        delivery_id,
+                        status="accepted",
+                        task_id=live.id,
+                    )
+                except IntegrityError:
+                    existing = await self._accepted_task(project_id, repo_id, pr_number, head)
+                    await self._record_delivery(
+                        project_id,
+                        repo_id,
+                        pr_number,
+                        head,
+                        action,
+                        delivery_id,
+                        status="deduplicated",
+                        task_id=existing or live.id,
+                    )
+                    return WebhookResult(accepted=True, deduplicated=True, task_id=existing)
+                return WebhookResult(accepted=True, task_id=live.id)
+        # 同 head 已有未结束任务的投递 → 去重；终态失败/取消的旧行转 superseded
         existing = await self._accepted_task(project_id, repo_id, pr_number, head)
         if existing is not None:
-            await self._record_delivery(
-                project_id,
-                repo_id,
-                pr_number,
-                head,
-                action,
-                delivery_id,
-                status="deduplicated",
-                task_id=existing,
-            )
-            return WebhookResult(accepted=True, deduplicated=True, task_id=existing)
+            existing_task = await self._tasks.get(existing)
+            if existing_task is not None and existing_task.state not in TERMINAL_STATES:
+                await self._record_delivery(
+                    project_id,
+                    repo_id,
+                    pr_number,
+                    head,
+                    action,
+                    delivery_id,
+                    status="deduplicated",
+                    task_id=existing,
+                )
+                return WebhookResult(accepted=True, deduplicated=True, task_id=existing)
+            if existing_task is not None and existing_task.state in (
+                TaskState.FAILED,
+                TaskState.CANCELLED,
+            ):
+                await self._supersede_accepted(project_id, repo_id, pr_number, head)
         # 完成比较：同 head 已成功评审（任意触发来源）→ 去重
         reviewed = await self._tasks.latest_successful_review(project_id, object_key)
         if reviewed is not None and reviewed[0] == head:
@@ -280,6 +312,37 @@ class WebhookService:
         except (InvalidToken, ValueError):
             return None
         return credential.token or None
+
+    async def _supersede_task_deliveries(self, project_id: UUID, task_id: UUID) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(WebhookDeliveryRecord)
+                .where(
+                    WebhookDeliveryRecord.project_id == project_id,
+                    WebhookDeliveryRecord.task_id == task_id,
+                    WebhookDeliveryRecord.status == "accepted",
+                )
+                .values(status="superseded")
+            )
+            await session.commit()
+
+    async def _supersede_accepted(
+        self, project_id: UUID, repo_id: int, pr_number: int, head: str
+    ) -> None:
+        """终态失败/取消任务的 accepted 行转 superseded：同 head 重投可再建任务。"""
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(WebhookDeliveryRecord)
+                .where(
+                    WebhookDeliveryRecord.project_id == project_id,
+                    WebhookDeliveryRecord.repo_id == repo_id,
+                    WebhookDeliveryRecord.pr_number == pr_number,
+                    WebhookDeliveryRecord.head_sha == head,
+                    WebhookDeliveryRecord.status == "accepted",
+                )
+                .values(status="superseded")
+            )
+            await session.commit()
 
     async def _accepted_task(
         self, project_id: UUID, repo_id: int, pr_number: int, head: str
@@ -466,6 +529,54 @@ class WebhookService:
             task_id=task_id,
             created_at=self._clock(),
         )
+
+    async def followup_task(
+        self,
+        project_id: UUID,
+        object_key: str,
+        head: str,
+        *,
+        source_task_id: UUID | None = None,
+    ) -> UUID | None:
+        """溢出 head 的补建：完成比较后仍不同才创建新任务。"""
+        reviewed = await self._tasks.latest_successful_review(project_id, object_key)
+        if reviewed is not None and reviewed[0] == head:
+            return None
+        identity = await self._delivery_identity(project_id, object_key)
+        if identity is None:
+            return None
+        repo_id, pr_number = identity
+        if source_task_id is not None:
+            # 原任务的 accepted 行代表的评审已完成：转移后释放该 head 的唯一槽
+            await self._supersede_task_deliveries(project_id, source_task_id)
+        task_id, _ = await self._create_task(
+            project_id,
+            repo_id,
+            pr_number,
+            object_key,
+            object_key,
+            head,
+            "synchronize",
+            f"overflow-{uuid.uuid4().hex[:8]}",
+        )
+        return task_id
+
+    async def _delivery_identity(
+        self, project_id: UUID, object_key: str
+    ) -> tuple[int, int] | None:
+        ref = parse_pr_url(object_key)
+        async with self._sessionmaker() as session:
+            row = (
+                await session.execute(
+                    select(WebhookDeliveryRecord.repo_id, WebhookDeliveryRecord.pr_number)
+                    .where(
+                        WebhookDeliveryRecord.project_id == project_id,
+                        WebhookDeliveryRecord.pr_number == ref.number,
+                    )
+                    .limit(1)
+                )
+            ).first()
+        return (row[0], row[1]) if row is not None else None
 
     async def delete_project_data(self, project_id: UUID) -> None:
         async with self._sessionmaker() as session:

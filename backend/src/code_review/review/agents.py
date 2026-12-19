@@ -31,8 +31,9 @@ from code_review.review.contracts import (
 )
 from code_review.review.jsonio import extract_json_object
 from code_review.review.model import ModelClient, ModelRequest, ModelResult
+from code_review.review.reload import PreparedReload, ReloadSession
 from code_review.review.tooling import Tool, ToolRegistry
-from code_review.review.tools import repository_tools
+from code_review.review.tools import RepositoryTools, repository_tools
 
 logger = structlog.get_logger()
 
@@ -61,6 +62,7 @@ class AgentRun:
     rejected: int = 0
     tool_events: list[ToolEvent] = field(default_factory=list)
     read_ranges: dict[str, set[int]] = field(default_factory=dict)
+    generation: int = 0
 
 
 class BaseAgent:
@@ -79,6 +81,7 @@ class BaseAgent:
         timeout: float,
         temperature: float | None = None,
         seed: int | None = None,
+        reload_session: ReloadSession | None = None,
     ) -> None:
         self._model = model
         self._model_name = model_name
@@ -90,6 +93,8 @@ class BaseAgent:
         self._timeout = timeout
         self._temperature = temperature
         self._seed = seed
+        self._reload_session = reload_session
+        self._seen_generation = 0
         self.tool_events: list[ToolEvent] = []
 
     @property
@@ -110,10 +115,26 @@ class BaseAgent:
     async def run_loop(self, messages: list[ChatMessage]) -> ToolLoopRun:
         """多轮工具循环：无工具注册表时退化为单轮无工具调用。"""
         usage = TokenUsage()
-        rounds = self._max_rounds if self._registry is not None else 1
+        rounds_allowed = self._max_rounds if self._registry is not None else 1
         specs = self._registry.specs() if self._registry is not None else ()
         finish_reason: str | None = None
-        for round_index in range(1, rounds + 1):
+        round_index = 0
+        while True:
+            if self._reload_session is not None:
+                generation = await self._reload_session.round_gate(self.agent_name)
+                if generation != self._seen_generation:
+                    # 热更新已应用：轮次预算刷新、轮号重新计数
+                    self._seen_generation = generation
+                    rounds_allowed = self._max_rounds
+                    round_index = 0
+            round_index += 1
+            if round_index > rounds_allowed:
+                return ToolLoopRun(
+                    usage=usage,
+                    finish_reason=finish_reason,
+                    budget_exhausted=True,
+                    rounds_used=rounds_allowed,
+                )
             request = ModelRequest(
                 model=self._model_name,
                 messages=tuple(messages),
@@ -191,10 +212,6 @@ class BaseAgent:
                 )
                 self.on_tool_result(round_index, call, detail.message, detail.status)
                 executed += 1
-        return ToolLoopRun(
-            usage=usage, finish_reason=finish_reason, budget_exhausted=True, rounds_used=rounds
-        )
-
     async def final_call(
         self,
         messages: list[ChatMessage],
@@ -264,6 +281,7 @@ class ReviewAgent(BaseAgent):
         prompts: PromptLibrary,
         registry: ToolRegistry | None = None,
         evidence_required: bool = False,
+        reload_session: ReloadSession | None = None,
     ) -> None:
         super().__init__(
             model=model,
@@ -274,6 +292,7 @@ class ReviewAgent(BaseAgent):
             timeout=config.request_timeout_seconds,
             temperature=config.temperature,
             seed=config.seed,
+            reload_session=reload_session,
         )
         self._role = role
         self._config = config
@@ -327,7 +346,9 @@ class ReviewAgent(BaseAgent):
                 usage=outcome.usage,
                 prompt_version=self._prompt_version,
                 tool_events=self.tool_events,
+                generation=self._seen_generation,
             )
+        loop_usage = outcome.usage
         if outcome.budget_exhausted:
             self.tool_events.append(
                 ToolEvent(
@@ -340,16 +361,19 @@ class ReviewAgent(BaseAgent):
                     duration_ms=0,
                 )
             )
-            outcome = await self.final_call(
+            final_outcome = await self.final_call(
                 self._messages, instruction=self.wrap_up_instruction()
             )
+            loop_usage = loop_usage + final_outcome.usage
+            outcome = final_outcome
             if outcome.failure is not None:
                 return AgentRun(
                     role=self._role,
                     failure=outcome.failure,
-                    usage=outcome.usage,
+                    usage=loop_usage,
                     prompt_version=self._prompt_version,
                     tool_events=self.tool_events,
+                    generation=self._seen_generation,
                 )
         try:
             findings, rejected = self._parse_findings(outcome.text)
@@ -357,18 +381,43 @@ class ReviewAgent(BaseAgent):
             return AgentRun(
                 role=self._role,
                 failure=f"评审输出无法解析: {exc}",
-                usage=outcome.usage,
+                usage=loop_usage,
                 prompt_version=self._prompt_version,
                 tool_events=self.tool_events,
+                generation=self._seen_generation,
             )
         return AgentRun(
             role=self._role,
             findings=findings,
-            usage=outcome.usage,
+            usage=loop_usage,
             prompt_version=self._prompt_version,
             rejected=rejected,
             tool_events=self.tool_events,
             read_ranges=self._read_ranges,
+            generation=self._seen_generation,
+        )
+
+    def apply_reload(self, prepared: PreparedReload) -> None:
+        """热更新应用：注入通知、更新锚点、作废变更文件已读范围并重绑仓库工具。"""
+        self._messages.append(ChatMessage(role="user", content=prepared.notice))
+        self._accepted = _accepted_lines(prepared.context)
+        for path in prepared.changed_paths:
+            self._read_ranges.pop(path, None)
+        if self._registry is not None and prepared.checkout is not None:
+            for tool in self._registry.tools():
+                inner = getattr(tool, "_tools", None)
+                if isinstance(inner, RepositoryTools):
+                    inner.checkout = prepared.checkout
+        self.tool_events.append(
+            ToolEvent(
+                agent=self._role.value,
+                round=0,
+                tool="(reload)",
+                arguments=f"{prepared.from_head[:12]}..{prepared.snapshot.version[:12]}",
+                status="applied",
+                truncated=False,
+                duration_ms=0,
+            )
         )
 
     def _parse_findings(self, text: str) -> tuple[list[RawFinding], int]:
@@ -460,6 +509,7 @@ async def run_agents(
     prompts: PromptLibrary | None = None,
     repository: RepositoryCheckout | None = None,
     rules_tools: Sequence[Tool] = (),
+    reload_session: ReloadSession | None = None,
 ) -> AgentBatchResult:
     library = prompts if prompts is not None else PromptLibrary()
     roles = [role for role in AGENT_ORDER if role in config.enabled_agents]
@@ -479,9 +529,17 @@ async def run_agents(
                 prompts=library,
                 registry=registry,
                 evidence_required=repository is not None,
+                reload_session=reload_session,
             )
         )
-    outcomes = await asyncio.gather(*(agent.run() for agent in agents))
+    if reload_session is None:
+        outcomes = await asyncio.gather(*(agent.run() for agent in agents))
+    else:
+        reload_session.bind(agents)
+        try:
+            outcomes = await asyncio.gather(*(_drive(agent, reload_session) for agent in agents))
+        finally:
+            await reload_session.finish()
     raw_findings: list[RawFinding] = []
     succeeded: list[AgentRole] = []
     failed: list[AgentRunFailure] = []
@@ -509,6 +567,19 @@ async def run_agents(
         rejected_count=rejected_total,
         tool_events=tuple(tool_events),
     )
+
+
+async def _drive(agent: ReviewAgent, session: ReloadSession) -> AgentRun:
+    """驱动单个 Agent：产出提交与退出都经过热更新屏障，作废则重跑。"""
+    while True:
+        outcome = await agent.run()
+        if not await session.submit(agent.agent_name, outcome):
+            session.void(agent.agent_name, outcome)
+            continue
+        if not await session.retire(agent.agent_name):
+            session.void(agent.agent_name, outcome)
+            continue
+        return outcome
 
 
 def _accepted_lines(context: ReviewContext) -> dict[tuple[str, str], set[int]]:

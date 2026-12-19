@@ -30,6 +30,7 @@ class Settings(BaseModel):
     qdrant_url: str = ""
     qdrant_api_key: SecretStr = SecretStr("")
     schedule_tick_seconds: int = 30
+    hot_reload_limit: int = 2
 
 
 class _EnvValues(BaseSettings):
@@ -56,6 +57,7 @@ class _EnvValues(BaseSettings):
     qdrant_url: str | None = None
     qdrant_api_key: str | None = None
     schedule_tick_seconds: int | None = None
+    hot_reload_limit: int | None = None
 
     model_config = _ENV_CONFIG
 
@@ -110,6 +112,7 @@ def load_settings() -> Settings:
         qdrant_url=(values.qdrant_url or "").strip(),
         qdrant_api_key=SecretStr((values.qdrant_api_key or "").strip()),
         schedule_tick_seconds=_optional(values.schedule_tick_seconds, 30),
+        hot_reload_limit=_optional(values.hot_reload_limit, 2),
     )
 
 

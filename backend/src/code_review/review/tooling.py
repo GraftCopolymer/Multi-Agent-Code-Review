@@ -102,6 +102,9 @@ class ToolRegistry:
     def knows(self, name: str) -> bool:
         return name in self._tools
 
+    def tools(self) -> tuple[Tool, ...]:
+        return tuple(self._tools.values())
+
     def specs(self) -> tuple[ToolSpec, ...]:
         return tuple(tool.spec() for tool in self._tools.values())
 

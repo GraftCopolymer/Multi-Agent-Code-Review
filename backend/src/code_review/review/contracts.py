@@ -244,6 +244,15 @@ class AgentBatchResult(BaseModel):
     tool_events: tuple[ToolEvent, ...] = ()
 
 
+class ReloadRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    from_head: str
+    to_head: str
+    status: Literal["applied", "failed"]
+    reason: str | None = None
+
+
 class ArbitrationDecision(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -299,6 +308,8 @@ class ReviewResult(BaseModel):
     rules_used: tuple[str, ...] = ()
     tool_events: tuple[ToolEvent, ...] = ()
     raw_findings: tuple[RawFinding, ...] = ()
+    superseded_findings: tuple[RawFinding, ...] = ()
+    reloads: tuple[ReloadRecord, ...] = ()
     arbitration: tuple[ArbitrationDecision, ...] = ()
     arbitration_failures: tuple[str, ...] = ()
     final_findings: tuple[FinalFinding, ...] = ()

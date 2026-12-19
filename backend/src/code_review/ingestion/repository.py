@@ -122,5 +122,12 @@ async def prepare_repository(
     return RepositoryCheckout(root=root, commit=commit, merge_base=resolved_base, diff=diff)
 
 
+async def diff_between(checkout: RepositoryCheckout, base: str, head: str) -> str:
+    """在同一检出内计算两个提交间的 diff（热更新的增量变更）。"""
+    return await _run_git(
+        ["diff", "--no-color", "--find-renames", base, head], cwd=checkout.root
+    )
+
+
 def cleanup_repository(checkout: RepositoryCheckout) -> None:
     shutil.rmtree(checkout.root, ignore_errors=True)

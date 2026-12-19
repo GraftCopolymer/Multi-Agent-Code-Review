@@ -202,7 +202,9 @@ class SnapshotBuilder:
     ) -> tuple[SourceSnapshot, RepositoryCheckout]:
         ref = parse_pr_url(url)
         client = self._github_client_factory(github_token)
-        pr = await client.fetch_pr(ref)
+        # 定时/Webhook 任务在创建时钉住版本：head 已变化时构建失败，不评审新版本
+        expected = task.target.version if task.target.version != "pending" else None
+        pr = await client.fetch_pr(ref, expected_head=expected)
         checkout = await prepare_repository(
             f"{self._remote_base}/{pr.repository_id}.git",
             commit=pr.head_sha,

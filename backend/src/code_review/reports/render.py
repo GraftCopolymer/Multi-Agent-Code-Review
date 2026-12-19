@@ -41,6 +41,18 @@ def render_markdown(task: ReviewTask, result: ReviewResult) -> str:
         *([f"- 查证次数: {len(result.tool_events)} 次"] if result.tool_events else []),
         *(
             [
+                "- 热更新: {} 次（{}）".format(
+                    len(result.reloads),
+                    "; ".join(
+                        f"{r.from_head[:8]}→{r.to_head[:8]} {r.status}" for r in result.reloads
+                    ),
+                )
+            ]
+            if result.reloads
+            else []
+        ),
+        *(
+            [
                 "- **输入已截断: 保留 "
                 f"{round(result.input_ratio * 100)}%（{result.input_bytes} 字节 / "
                 f"预算 {result.input_budget} 字节）**"

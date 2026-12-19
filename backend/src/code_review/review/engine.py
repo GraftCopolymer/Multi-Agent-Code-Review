@@ -13,11 +13,15 @@ from code_review.review.contracts import (
     Conclusion,
     Coverage,
     FinalFinding,
+    RawFinding,
+    ReloadRecord,
     ReviewConfig,
     ReviewResult,
     Severity,
+    TokenUsage,
 )
 from code_review.review.model import ModelClient
+from code_review.review.reload import ReloadSession
 from code_review.review.tooling import Tool
 
 
@@ -34,6 +38,7 @@ class ReviewEngine:
         config: ReviewConfig,
         *,
         rules: tuple[UUID, int, RuleStore] | None = None,
+        reload: ReloadSession | None = None,
     ) -> ReviewResult:
         if config.context_level == "repository" and snapshot.repository is None:
             raise ValueError("repository 上下文等级需要仓库检出")
@@ -71,23 +76,41 @@ class ReviewEngine:
             prompts=self._prompts,
             repository=snapshot.repository,
             rules_tools=rules_tools,
+            reload_session=reload,
         )
+        final_snapshot = snapshot
+        final_context = context
+        superseded: tuple[RawFinding, ...] = ()
+        reload_records: tuple[ReloadRecord, ...] = ()
+        if reload is not None:
+            if reload.applied_head is not None and reload.snapshot is not None:
+                final_snapshot = reload.snapshot
+                final_context = reload.context if reload.context is not None else context
+            superseded = tuple(
+                finding
+                for outcome_item in reload.superseded_outcomes
+                for finding in outcome_item.findings
+            )
+            reload_records = tuple(reload.reload_log)
         outcome = await arbitrate(
             batch.raw_findings,
-            context,
+            final_context,
             config,
             self._model,
             prompts=self._prompts,
-            repository=snapshot.repository,
+            repository=final_snapshot.repository,
         )
-        coverage = build_coverage(batch, snapshot)
+        coverage = build_coverage(batch, final_snapshot)
         conclusion = build_conclusion(
             outcome.final_findings, coverage, config.low_severity_green_limit
         )
+        voided_usage = TokenUsage()
+        for outcome_item in reload.superseded_outcomes if reload is not None else []:
+            voided_usage = voided_usage + outcome_item.usage
         return ReviewResult(
             state=_result_state(batch),
-            version=snapshot.version,
-            merge_base=snapshot.merge_base_sha,
+            version=final_snapshot.version,
+            merge_base=final_snapshot.merge_base_sha,
             input_bytes=actual_bytes,
             input_budget=config.max_input_bytes,
             input_truncated=truncated,
@@ -95,12 +118,14 @@ class ReviewEngine:
             rules_used=tuple(dict.fromkeys(rules_used)),
             tool_events=batch.tool_events,
             raw_findings=batch.raw_findings,
+            superseded_findings=superseded,
+            reloads=reload_records,
             arbitration=outcome.decisions,
             arbitration_failures=outcome.failures,
             final_findings=outcome.final_findings,
             coverage=coverage,
             conclusion=conclusion,
-            usage=batch.usage + outcome.usage,
+            usage=batch.usage + voided_usage + outcome.usage,
             prompt_versions={
                 **batch.prompt_versions,
                 **({"arbitration": outcome.prompt_version} if outcome.prompt_version else {}),

@@ -46,6 +46,7 @@ from code_review.projects.service import (
     ProjectNotFoundError,
     ProjectService,
 )
+from code_review.review.contracts import ReviewTask
 from code_review.review.engine import ReviewEngine
 from code_review.review.model import OpenAIModelClient
 from code_review.review.reload import HotReloadRegistry
@@ -180,6 +181,24 @@ def create_app(
         fernet_key=settings.repo_credential_key.get_secret_value(),
         github_token=github_token,
     )
+    hot_reloads = HotReloadRegistry()
+    webhooks = WebhookService(
+        sessionmaker,
+        tasks=tasks,
+        events=events,
+        projects=projects,
+        reviews=review_service,
+        reloads=hot_reloads,
+        fernet_key=settings.repo_credential_key.get_secret_value(),
+    )
+
+    async def reload_followup(task: ReviewTask, head: str) -> None:
+        if task.project_id is None:
+            return
+        await webhooks.followup_task(
+            task.project_id, task.target.object_key, head, source_task_id=task.id
+        )
+
     worker = ReviewWorker(
         tasks=tasks,
         results=results,
@@ -189,6 +208,10 @@ def create_app(
         canceller=review_service.cancels,
         checkout_root=checkout_root or Path("runtime/repos/reviews"),
         rules_store=rules_store,
+        reloads=hot_reloads,
+        followup=reload_followup,
+        hot_reload_limit=settings.hot_reload_limit,
+        remote_base=snapshot_remote_base,
     )
     app.state.mail = mail
     app.state.tasks = tasks
@@ -206,16 +229,6 @@ def create_app(
         github_client_factory=github_client_factory or review_service.github_client_factory,
     )
     projects.register_delete_cleanup(schedules.delete_project_data)
-    hot_reloads = HotReloadRegistry()
-    webhooks = WebhookService(
-        sessionmaker,
-        tasks=tasks,
-        events=events,
-        projects=projects,
-        reviews=review_service,
-        reloads=hot_reloads,
-        fernet_key=settings.repo_credential_key.get_secret_value(),
-    )
     projects.register_delete_cleanup(webhooks.delete_project_data)
     app.state.projects = projects
     app.state.webhooks = webhooks
