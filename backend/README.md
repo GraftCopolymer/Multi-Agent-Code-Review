@@ -41,4 +41,6 @@ uv run python scripts/review_pr.py \
 
 - 数据库迁移通过 Alembic 管理（`alembic.ini` + `migrations/`），验收脚本会自动执行迁移。
 - `tree-sitter-language-pack` 固定在 0.x 线：1.x 起改为运行时下载语法包，离线环境不可用。
-- Qdrant 与规范检索（任务 11）尚未实现。
+- 定时评审（任务 12）与 GitHub Webhook（任务 13）已实现：计划与投递记录的 API、`ScheduleRunner.tick` 到期处置（`created/skipped_unchanged/skipped_running/baseline_error`）、Webhook 验签与只追加投递簿记、运行中任务的热更新（代次屏障、单槽合并、上限溢出补建）。决策与风险待办见 `docs/tasks-12-13-decisions.md`。
+- 环境变量新增：`SCHEDULE_TICK_SECONDS`（调度 tick 间隔，默认 30）、`HOT_RELOAD_LIMIT`（运行中热更新次数上限，默认 2）。
+- 定时评审的调度循环随 `run_scheduler_loop=True` 在应用 lifespan 内启动；单进程 uvicorn 部署。
