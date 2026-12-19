@@ -16,6 +16,7 @@ from code_review.api.project_rules import build_rules_router
 from code_review.api.projects import build_invites_router, build_projects_router
 from code_review.api.reviews import build_reviews_router
 from code_review.api.schedules import build_schedules_router
+from code_review.api.webhooks import build_webhooks_router
 from code_review.auth.mail import MailSender, build_mail_sender
 from code_review.auth.service import (
     AuthError,
@@ -47,11 +48,13 @@ from code_review.projects.service import (
 )
 from code_review.review.engine import ReviewEngine
 from code_review.review.model import OpenAIModelClient
+from code_review.review.reload import HotReloadRegistry
 from code_review.review.service import (
     ReviewService,
     SnapshotBuilder,
 )
 from code_review.review.worker import ReviewWorker
+from code_review.triggers.github_webhook import WebhookService
 from code_review.triggers.schedules import ScheduleRunner, ScheduleStore
 
 logger = structlog.get_logger()
@@ -203,7 +206,20 @@ def create_app(
         github_client_factory=github_client_factory or review_service.github_client_factory,
     )
     projects.register_delete_cleanup(schedules.delete_project_data)
+    hot_reloads = HotReloadRegistry()
+    webhooks = WebhookService(
+        sessionmaker,
+        tasks=tasks,
+        events=events,
+        projects=projects,
+        reviews=review_service,
+        reloads=hot_reloads,
+        fernet_key=settings.repo_credential_key.get_secret_value(),
+    )
+    projects.register_delete_cleanup(webhooks.delete_project_data)
     app.state.projects = projects
+    app.state.webhooks = webhooks
+    app.state.hot_reloads = hot_reloads
     app.state.schedules = schedules
     app.state.schedule_runner = schedule_runner
     current_user = bearer_user(auth)
@@ -213,6 +229,7 @@ def create_app(
     app.include_router(build_reviews_router(review_service, current_user, uploads))
     app.include_router(build_rules_router(rules_store, projects, current_user))
     app.include_router(build_schedules_router(schedules, projects, current_user))
+    app.include_router(build_webhooks_router(webhooks, projects, current_user))
     app.include_router(build_events_router(review_service, events, current_user))
 
     @app.exception_handler(AuthError)

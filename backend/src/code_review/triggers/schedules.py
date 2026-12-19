@@ -509,7 +509,10 @@ class ScheduleRunner:
         if isinstance(resolved, ScheduleResult):
             return resolved
         version, source, object_key, input_json = resolved
-        baseline = await self._tasks.latest_successful_version(schedule.project_id, object_key)
+        baseline_row = await self._tasks.latest_successful_review(
+            schedule.project_id, object_key
+        )
+        baseline = baseline_row[0] if baseline_row is not None else None
         if baseline is not None and baseline == version:
             detail = f"目标版本与上次评审一致（{version[:12]}），跳过本次评审"
             return ScheduleResult(
@@ -565,9 +568,10 @@ class ScheduleRunner:
             ref = RepositoryRef(owner=owner, repo=repo)
             head = await client.fetch_branch_head(ref, schedule.target.ref)
             object_key = f"{owner}/{repo}@{schedule.target.ref}"
-            baseline = await self._tasks.latest_successful_version(
+            baseline_row = await self._tasks.latest_successful_review(
                 schedule.project_id, object_key
             )
+            baseline = baseline_row[0] if baseline_row is not None else None
             if baseline is not None:
                 if baseline == head.head_sha:
                     return self._unchanged(schedule, due_at, baseline)
@@ -600,9 +604,10 @@ class ScheduleRunner:
             parsed = parse_pr_url(pr_url)
             pr = await client.fetch_pr(parsed)
             object_key = canonical_pr_url(pr_url)
-            baseline = await self._tasks.latest_successful_version(
+            baseline_row = await self._tasks.latest_successful_review(
                 schedule.project_id, object_key
             )
+            baseline = baseline_row[0] if baseline_row is not None else None
             if baseline is not None and baseline == pr.head_sha:
                 return self._unchanged(schedule, due_at, baseline)
         finally:

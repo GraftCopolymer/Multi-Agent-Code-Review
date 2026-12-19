@@ -86,6 +86,24 @@ def _to_model(record: ReviewTaskRecord) -> ReviewTask:
     )
 
 
+def build_record(draft: ReviewDraft) -> ReviewTaskRecord:
+    """构造排队任务记录行；与外部数据（投递记录等）在同一事务内插入时使用。"""
+    task = ReviewTask(
+        id=uuid.uuid4(),
+        project_id=draft.project_id,
+        requested_by=draft.requested_by,
+        trigger=draft.trigger,
+        source=draft.source,
+        target=draft.target,
+        config_snapshot=draft.config_snapshot,
+        input_json=draft.input_json,
+        state=TaskState.QUEUED,
+        started_at=None,
+        ended_at=None,
+    )
+    return _to_record(task)
+
+
 def apply_transition(
     task_id: UUID, expected: TaskState, next: TaskState, *, now: datetime
 ) -> Update:
@@ -182,12 +200,14 @@ class TaskStore:
             )
         return [_to_model(record) for record in records]
 
-    async def latest_successful_version(self, project_id: UUID, object_key: str) -> str | None:
-        """同项目同目标最近一次成功评审（completed/partial）的版本，作为变更比较基线。"""
+    async def latest_successful_review(
+        self, project_id: UUID, object_key: str
+    ) -> tuple[str, UUID] | None:
+        """同项目同目标最近一次成功评审（completed/partial）的版本与任务，作为变更比较基线。"""
         async with self._sessionmaker() as session:
-            record = (
+            row = (
                 await session.execute(
-                    select(ReviewTaskRecord.target_version)
+                    select(ReviewTaskRecord.target_version, ReviewTaskRecord.id)
                     .where(
                         ReviewTaskRecord.project_id == project_id,
                         ReviewTaskRecord.target_object_key == object_key,
@@ -198,8 +218,34 @@ class TaskStore:
                     .order_by(ReviewTaskRecord.ended_at.desc())
                     .limit(1)
                 )
+            ).first()
+        return (row[0], row[1]) if row is not None else None
+
+    async def find_open_webhook_task(
+        self, project_id: UUID, object_key: str
+    ) -> ReviewTask | None:
+        """同一 PR 在项目下未结束的 webhook 任务：排队则改写版本，运行中则热更新。"""
+        async with self._sessionmaker() as session:
+            record = (
+                await session.execute(
+                    select(ReviewTaskRecord)
+                    .where(
+                        ReviewTaskRecord.project_id == project_id,
+                        ReviewTaskRecord.target_object_key == object_key,
+                        ReviewTaskRecord.trigger == "webhook",
+                        ReviewTaskRecord.state.in_(
+                            (
+                                TaskState.QUEUED.value,
+                                TaskState.RUNNING.value,
+                                TaskState.CANCELLING.value,
+                            )
+                        ),
+                    )
+                    .order_by(ReviewTaskRecord.ended_at.desc().nulls_last())
+                    .limit(1)
+                )
             ).scalar_one_or_none()
-        return record
+        return _to_model(record) if record is not None else None
 
     async def next_queued(self) -> ReviewTask | None:
         async with self._sessionmaker() as session:
