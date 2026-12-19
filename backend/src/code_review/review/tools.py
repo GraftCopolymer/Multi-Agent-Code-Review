@@ -5,15 +5,25 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from code_review.ingestion.repository import RepositoryCheckout
+from code_review.review.contracts import ToolPolicy
 from code_review.review.tooling import JsonTool
 
 _MAX_FILE_BYTES = 1_000_000
 _PREVIEW_CHARS = 200
 
-
-class ToolPolicy(BaseModel):
-    max_results: int = 20
-    max_bytes: int = 4_000
+__all__ = [
+    "FileSlice",
+    "ReadLinesInput",
+    "ReadLinesTool",
+    "RepositoryTools",
+    "SearchTextInput",
+    "SearchTextTool",
+    "SymbolTextInput",
+    "LocateSymbolTool",
+    "ToolPolicy",
+    "ToolHit",
+    "repository_tools",
+]
 
 
 class ToolHit(BaseModel):
@@ -67,6 +77,8 @@ def _text_files(root: Path) -> list[Path]:
     for path in sorted(root.rglob("*")):
         if not path.is_file() or ".git" in path.parts:
             continue
+        if path.is_symlink():
+            continue  # 符号链接可能指向检出目录之外
         if path.stat().st_size > _MAX_FILE_BYTES:
             continue
         if b"\x00" in path.read_bytes():
@@ -195,6 +207,10 @@ class ReadLinesTool(JsonTool[ReadLinesInput]):
     async def invoke(self, payload: ReadLinesInput) -> dict[str, Any]:
         slice = await self._tools.read_lines(payload.path, payload.start_line, payload.end_line)
         return {"slice": slice.model_dump()}
+
+    def _truncated(self, result: dict[str, Any]) -> bool:
+        slice = result.get("slice", {})
+        return bool(slice.get("truncated", False)) if isinstance(slice, dict) else False
 
 
 def repository_tools(

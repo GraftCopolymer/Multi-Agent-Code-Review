@@ -1,9 +1,16 @@
+"""评审 Agent：BaseAgent 多轮循环骨架 + ReviewAgent 输出解析与证据校验。"""
+
 import asyncio
+import json
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
 from pydantic import ValidationError
 
+from code_review.ingestion.repository import RepositoryCheckout
 from code_review.parsing.context import ReviewContext
 from code_review.prompting.templates import PromptLibrary
 from code_review.review.contracts import (
@@ -11,17 +18,438 @@ from code_review.review.contracts import (
     AgentBatchResult,
     AgentRole,
     AgentRunFailure,
+    ChatMessage,
     EvidenceRef,
     FindingLocation,
     RawFinding,
     ReviewConfig,
     Severity,
     TokenUsage,
+    ToolCall,
+    ToolEvent,
+    ToolPolicy,
 )
 from code_review.review.jsonio import extract_json_object
 from code_review.review.model import ModelClient, ModelRequest, ModelResult
+from code_review.review.tooling import Tool, ToolRegistry
+from code_review.review.tools import repository_tools
 
 logger = structlog.get_logger()
+
+
+@dataclass
+class ToolLoopRun:
+    """一次多轮循环（或单轮调用）的产物。"""
+
+    text: str = ""
+    usage: TokenUsage = TokenUsage()
+    failure: str | None = None
+    finish_reason: str | None = None
+    budget_exhausted: bool = False
+    rounds_used: int = 0
+
+
+@dataclass
+class AgentRun:
+    """单个 Agent 的运行产物：意见、失败原因、工具事件与已读范围。"""
+
+    role: AgentRole
+    findings: list[RawFinding] = field(default_factory=list)
+    usage: TokenUsage = TokenUsage()
+    failure: str | None = None
+    prompt_version: str = ""
+    rejected: int = 0
+    tool_events: list[ToolEvent] = field(default_factory=list)
+    read_ranges: dict[str, set[int]] = field(default_factory=dict)
+
+
+class BaseAgent:
+    """评审 Agent 基类：工具注册表、多轮循环骨架、预算与收尾；子类负责提示词组装与输出解析。"""
+
+    def __init__(
+        self,
+        *,
+        model: ModelClient,
+        model_name: str,
+        label: str,
+        registry: ToolRegistry | None = None,
+        policy: ToolPolicy | None = None,
+        max_rounds: int | None = None,
+        max_calls_per_round: int | None = None,
+        timeout: float,
+        temperature: float | None = None,
+        seed: int | None = None,
+    ) -> None:
+        self._model = model
+        self._model_name = model_name
+        self._label = label
+        self._registry = registry
+        self._policy = policy or ToolPolicy()
+        self._max_rounds = max_rounds if max_rounds is not None else self._policy.max_rounds
+        self._max_calls = max_calls_per_round
+        self._timeout = timeout
+        self._temperature = temperature
+        self._seed = seed
+        self.tool_events: list[ToolEvent] = []
+
+    @property
+    def agent_name(self) -> str:
+        return self._label
+
+    def wrap_up_instruction(self) -> str:
+        return "查证轮数已用尽。请基于已获得的证据立即给出最终结论，不要再请求更多材料。"
+
+    def on_unknown_tool(self, call: ToolCall, round_index: int) -> None:
+        return None
+
+    def on_tool_result(
+        self, round_index: int, call: ToolCall, message: ChatMessage, status: str
+    ) -> None:
+        return None
+
+    async def run_loop(self, messages: list[ChatMessage]) -> ToolLoopRun:
+        """多轮工具循环：无工具注册表时退化为单轮无工具调用。"""
+        usage = TokenUsage()
+        rounds = self._max_rounds if self._registry is not None else 1
+        specs = self._registry.specs() if self._registry is not None else ()
+        finish_reason: str | None = None
+        for round_index in range(1, rounds + 1):
+            request = ModelRequest(
+                model=self._model_name,
+                messages=tuple(messages),
+                temperature=self._temperature,
+                seed=self._seed,
+                label=f"{self._label}:round-{round_index}",
+                tools=specs,
+            )
+            try:
+                async with asyncio.timeout(self._timeout):
+                    result: ModelResult = await self._model.complete(request)
+            except TimeoutError:
+                return ToolLoopRun(
+                    usage=usage,
+                    failure=f"模型调用超过 {self._timeout}s 超时",
+                    rounds_used=round_index,
+                )
+            except Exception as exc:
+                reason = f"模型调用失败: {type(exc).__name__}: {str(exc)[:200]}"
+                logger.warning("model_call_failed", label=request.label, reason=reason)
+                return ToolLoopRun(usage=usage, failure=reason, rounds_used=round_index)
+            usage = usage + TokenUsage(
+                input_tokens=result.input_tokens or 0, output_tokens=result.output_tokens or 0
+            )
+            finish_reason = result.finish_reason
+            if not result.tool_calls:
+                return ToolLoopRun(
+                    text=result.text,
+                    usage=usage,
+                    finish_reason=finish_reason,
+                    rounds_used=round_index,
+                )
+            messages.append(
+                ChatMessage(role="assistant", content=result.text, tool_calls=result.tool_calls)
+            )
+            executed = 0
+            for call in result.tool_calls:
+                if self._max_calls is not None and executed >= self._max_calls:
+                    messages.append(
+                        ChatMessage(
+                            role="tool",
+                            content=f"本轮工具调用数已达上限（{self._max_calls}），请继续",
+                            tool_call_id=call.id,
+                        )
+                    )
+                    self.tool_events.append(
+                        ToolEvent(
+                            agent=self.agent_name,
+                            round=round_index,
+                            tool=call.name,
+                            arguments=call.arguments,
+                            status="limit_exceeded",
+                            truncated=False,
+                            duration_ms=0,
+                        )
+                    )
+                    self.on_tool_result(round_index, call, messages[-1], "limit_exceeded")
+                    continue
+                started = time.monotonic()
+                if self._registry is not None and not self._registry.knows(call.name):
+                    self.on_unknown_tool(call, round_index)
+                detail = await self._registry_or_raise().dispatch_detailed(call)
+                duration_ms = int((time.monotonic() - started) * 1000)
+                messages.append(detail.message)
+                self.tool_events.append(
+                    ToolEvent(
+                        agent=self.agent_name,
+                        round=round_index,
+                        tool=call.name,
+                        arguments=call.arguments,
+                        status=detail.status,
+                        truncated=detail.truncated,
+                        duration_ms=duration_ms,
+                    )
+                )
+                self.on_tool_result(round_index, call, detail.message, detail.status)
+                executed += 1
+        return ToolLoopRun(
+            usage=usage, finish_reason=finish_reason, budget_exhausted=True, rounds_used=rounds
+        )
+
+    async def final_call(
+        self,
+        messages: list[ChatMessage],
+        *,
+        instruction: str,
+        registry: ToolRegistry | None = None,
+    ) -> ToolLoopRun:
+        """收尾单轮调用：不带工具（或仅收尾工具集），用于预算耗尽后的强制输出。"""
+        messages.append(ChatMessage(role="user", content=instruction))
+        specs = registry.specs() if registry is not None else ()
+        request = ModelRequest(
+            model=self._model_name,
+            messages=tuple(messages),
+            temperature=self._temperature,
+            seed=self._seed,
+            label=f"{self._label}:final",
+            tools=specs,
+        )
+        try:
+            async with asyncio.timeout(self._timeout):
+                result: ModelResult = await self._model.complete(request)
+        except TimeoutError:
+            return ToolLoopRun(failure=f"模型调用超过 {self._timeout}s 超时")
+        except Exception as exc:
+            reason = f"模型调用失败: {type(exc).__name__}: {str(exc)[:200]}"
+            logger.warning("model_call_failed", label=request.label, reason=reason)
+            return ToolLoopRun(failure=reason)
+        for call in result.tool_calls:
+            if registry is not None:
+                if not registry.knows(call.name):
+                    self.on_unknown_tool(call, 0)
+                detail = await registry.dispatch_detailed(call)
+                self.tool_events.append(
+                    ToolEvent(
+                        agent=self.agent_name,
+                        round=0,
+                        tool=call.name,
+                        arguments=call.arguments,
+                        status=detail.status,
+                        truncated=detail.truncated,
+                        duration_ms=0,
+                    )
+                )
+        return ToolLoopRun(
+            text=result.text,
+            usage=TokenUsage(
+                input_tokens=result.input_tokens or 0, output_tokens=result.output_tokens or 0
+            ),
+            finish_reason=result.finish_reason,
+        )
+
+    def _registry_or_raise(self) -> ToolRegistry:
+        assert self._registry is not None
+        return self._registry
+
+
+class ReviewAgent(BaseAgent):
+    """专职评审 Agent：单轮 JSON 意见或多轮仓库查证后输出，带证据范围校验。"""
+
+    def __init__(
+        self,
+        *,
+        model: ModelClient,
+        config: ReviewConfig,
+        role: AgentRole,
+        context: ReviewContext,
+        prompts: PromptLibrary,
+        registry: ToolRegistry | None = None,
+        evidence_required: bool = False,
+    ) -> None:
+        super().__init__(
+            model=model,
+            model_name=config.model,
+            label=f"agent:{role.value}",
+            registry=registry,
+            policy=config.tool_policy,
+            timeout=config.request_timeout_seconds,
+            temperature=config.temperature,
+            seed=config.seed,
+        )
+        self._role = role
+        self._config = config
+        prompt = prompts.render(role, context, config)
+        self._messages: list[ChatMessage] = list(prompt.messages)
+        self._prompt_version = prompt.version
+        self._accepted = _accepted_lines(context)
+        self._evidence_required = evidence_required
+        self._read_ranges: dict[str, set[int]] = {}
+
+    @property
+    def agent_name(self) -> str:
+        return self._role.value
+
+    def wrap_up_instruction(self) -> str:
+        return (
+            "查证轮数已用尽。请基于已获得的证据立即输出最终 JSON 意见（遵循输出格式），"
+            "不要再请求更多材料。"
+        )
+
+    def on_tool_result(
+        self, round_index: int, call: ToolCall, message: ChatMessage, status: str
+    ) -> None:
+        if status != "ok":
+            return
+        try:
+            payload = json.loads(message.content)
+        except ValueError:
+            return
+        if not isinstance(payload, dict):
+            return
+        if call.name in ("search_text", "locate_symbol"):
+            for hit in payload.get("hits", []):
+                self._read_ranges.setdefault(str(hit["path"]), set()).add(int(hit["line"]))
+        elif call.name == "read_lines":
+            slice = payload.get("slice", {})
+            path = slice.get("path")
+            start = slice.get("start_line")
+            lines = slice.get("lines", [])
+            if path and start:
+                self._read_ranges.setdefault(str(path), set()).update(
+                    range(int(start), int(start) + len(lines))
+                )
+
+    async def run(self) -> AgentRun:
+        outcome = await self.run_loop(self._messages)
+        if outcome.failure is not None:
+            return AgentRun(
+                role=self._role,
+                failure=outcome.failure,
+                usage=outcome.usage,
+                prompt_version=self._prompt_version,
+                tool_events=self.tool_events,
+            )
+        if outcome.budget_exhausted:
+            self.tool_events.append(
+                ToolEvent(
+                    agent=self._role.value,
+                    round=outcome.rounds_used,
+                    tool="(budget)",
+                    arguments="",
+                    status="budget_exhausted",
+                    truncated=False,
+                    duration_ms=0,
+                )
+            )
+            outcome = await self.final_call(
+                self._messages, instruction=self.wrap_up_instruction()
+            )
+            if outcome.failure is not None:
+                return AgentRun(
+                    role=self._role,
+                    failure=outcome.failure,
+                    usage=outcome.usage,
+                    prompt_version=self._prompt_version,
+                    tool_events=self.tool_events,
+                )
+        try:
+            findings, rejected = self._parse_findings(outcome.text)
+        except ValueError as exc:
+            return AgentRun(
+                role=self._role,
+                failure=f"评审输出无法解析: {exc}",
+                usage=outcome.usage,
+                prompt_version=self._prompt_version,
+                tool_events=self.tool_events,
+            )
+        return AgentRun(
+            role=self._role,
+            findings=findings,
+            usage=outcome.usage,
+            prompt_version=self._prompt_version,
+            rejected=rejected,
+            tool_events=self.tool_events,
+            read_ranges=self._read_ranges,
+        )
+
+    def _parse_findings(self, text: str) -> tuple[list[RawFinding], int]:
+        payload = extract_json_object(text)
+        if not isinstance(payload.get("findings"), list):
+            raise ValueError("顶层必须是含 findings 数组的 JSON 对象")
+        findings: list[RawFinding] = []
+        rejected = 0
+        for item in payload["findings"]:
+            finding_id = f"{self._role.value}-{len(findings) + 1}"
+            finding = self._validated_finding(finding_id, item)
+            if finding is not None:
+                findings.append(finding)
+            else:
+                rejected += 1
+        return findings, rejected
+
+    def _validated_finding(self, finding_id: str, item: Any) -> RawFinding | None:
+        def reject(reason: str) -> None:
+            logger.warning(
+                "finding_rejected", agent=self._role.value, id=finding_id, reason=reason
+            )
+
+        try:
+            severity = Severity(str(item["severity"]).strip().lower())
+        except (KeyError, ValueError, TypeError):
+            reject("严重程度不在枚举内")
+            return None
+        try:
+            location = FindingLocation.model_validate(item["location"])
+        except (KeyError, ValidationError):
+            reject("位置字段不完整或不合法")
+            return None
+        if not _location_known(location, self._accepted):
+            reject("行号不在可引用范围内")
+            return None
+        kind = str(item.get("kind") or "").strip()
+        description = str(item.get("description") or "").strip()
+        suggestion = str(item.get("suggestion") or "").strip()
+        if not kind or not description or not suggestion:
+            reject("意见字段不完整")
+            return None
+        raw_evidence = item.get("evidence") or []
+        if not isinstance(raw_evidence, list):
+            reject("证据引用必须是数组")
+            return None
+        try:
+            evidence = tuple(EvidenceRef.model_validate(ref) for ref in raw_evidence)
+        except (ValidationError, TypeError):
+            reject("证据引用不合法")
+            return None
+        if self._evidence_required and not all(self._evidence_known(ref) for ref in evidence):
+            reject("证据不在已读取范围内")
+            return None
+        try:
+            return RawFinding(
+                id=finding_id,
+                agent=self._role,
+                location=location,
+                kind=kind,
+                description=description,
+                severity=severity,
+                suggestion=suggestion,
+                confidence=float(item.get("confidence", 0.0)),
+                trigger=str(item.get("trigger") or ""),
+                impact=str(item.get("impact") or ""),
+                evidence=evidence,
+            )
+        except (ValidationError, TypeError, ValueError) as exc:
+            reject(str(exc))
+            return None
+
+    def _evidence_known(self, ref: EvidenceRef) -> bool:
+        lines = self._accepted.get((ref.path, ref.side))
+        if lines and any(ref.start_line <= line <= ref.end_line for line in lines):
+            return True
+        if ref.side == "new":
+            ranges = self._read_ranges.get(ref.path)
+            if ranges and any(ref.start_line <= line <= ref.end_line for line in ranges):
+                return True
+        return False
 
 
 async def run_agents(
@@ -30,27 +458,47 @@ async def run_agents(
     model: ModelClient,
     *,
     prompts: PromptLibrary | None = None,
+    repository: RepositoryCheckout | None = None,
+    rules_tools: Sequence[Tool] = (),
 ) -> AgentBatchResult:
     library = prompts if prompts is not None else PromptLibrary()
     roles = [role for role in AGENT_ORDER if role in config.enabled_agents]
-    outcomes = await asyncio.gather(
-        *(_run_one(role, context, config, model, library) for role in roles)
-    )
+    repo_tools: tuple[Tool, ...] = repository_tools(repository) if repository is not None else ()
+    agents = []
+    for role in roles:
+        tools: list[Tool] = list(repo_tools)
+        if role is AgentRole.CONFORMANCE:
+            tools.extend(rules_tools)
+        registry = ToolRegistry(tools) if tools else None
+        agents.append(
+            ReviewAgent(
+                model=model,
+                config=config,
+                role=role,
+                context=context,
+                prompts=library,
+                registry=registry,
+                evidence_required=repository is not None,
+            )
+        )
+    outcomes = await asyncio.gather(*(agent.run() for agent in agents))
     raw_findings: list[RawFinding] = []
     succeeded: list[AgentRole] = []
     failed: list[AgentRunFailure] = []
     usage = TokenUsage()
     prompt_versions: dict[str, str] = {}
     rejected_total = 0
-    for role, findings, role_usage, failure, version, rejected in outcomes:
-        prompt_versions[role.value] = version
-        usage = usage + role_usage
-        rejected_total += rejected
-        if failure is not None:
-            failed.append(AgentRunFailure(agent=role, reason=failure))
+    tool_events: list[ToolEvent] = []
+    for outcome in outcomes:
+        prompt_versions[outcome.role.value] = outcome.prompt_version
+        usage = usage + outcome.usage
+        rejected_total += outcome.rejected
+        tool_events.extend(outcome.tool_events)
+        if outcome.failure is not None:
+            failed.append(AgentRunFailure(agent=outcome.role, reason=outcome.failure))
             continue
-        succeeded.append(role)
-        raw_findings.extend(findings)
+        succeeded.append(outcome.role)
+        raw_findings.extend(outcome.findings)
     return AgentBatchResult(
         raw_findings=tuple(raw_findings),
         attempted=tuple(roles),
@@ -59,62 +507,8 @@ async def run_agents(
         usage=usage,
         prompt_versions=prompt_versions,
         rejected_count=rejected_total,
+        tool_events=tuple(tool_events),
     )
-
-
-async def _run_one(
-    role: AgentRole,
-    context: ReviewContext,
-    config: ReviewConfig,
-    model: ModelClient,
-    library: PromptLibrary,
-) -> tuple[AgentRole, list[RawFinding], TokenUsage, str | None, str, int]:
-    prompt = library.render(role, context, config)
-    request = ModelRequest(
-        model=config.model,
-        messages=prompt.messages,
-        temperature=config.temperature,
-        seed=config.seed,
-        label=f"agent:{role.value}",
-    )
-    timeout_reason = f"模型调用超过 {config.request_timeout_seconds}s 超时"
-    try:
-        async with asyncio.timeout(config.request_timeout_seconds):
-            result: ModelResult = await model.complete(request)
-    except TimeoutError:
-        return role, [], TokenUsage(), timeout_reason, prompt.version, 0
-    except Exception as exc:
-        reason = f"模型调用失败: {type(exc).__name__}: {str(exc)[:200]}"
-        logger.warning("model_call_failed", label=request.label, reason=reason)
-        return role, [], TokenUsage(), reason, prompt.version, 0
-    usage = TokenUsage(
-        input_tokens=result.input_tokens or 0,
-        output_tokens=result.output_tokens or 0,
-    )
-    try:
-        findings, rejected = _parse_findings(role, result.text, context)
-    except ValueError as exc:
-        return role, [], usage, f"评审输出无法解析: {exc}", prompt.version, 0
-    return role, findings, usage, None, prompt.version, rejected
-
-
-def _parse_findings(
-    role: AgentRole, text: str, context: ReviewContext
-) -> tuple[list[RawFinding], int]:
-    payload = extract_json_object(text)
-    if not isinstance(payload.get("findings"), list):
-        raise ValueError("顶层必须是含 findings 数组的 JSON 对象")
-    accepted = _accepted_lines(context)
-    findings: list[RawFinding] = []
-    rejected = 0
-    for item in payload["findings"]:
-        finding_id = f"{role.value}-{len(findings) + 1}"
-        finding = _validated_finding(role, finding_id, item, accepted)
-        if finding is not None:
-            findings.append(finding)
-        else:
-            rejected += 1
-    return findings, rejected
 
 
 def _accepted_lines(context: ReviewContext) -> dict[tuple[str, str], set[int]]:
@@ -132,54 +526,3 @@ def _location_known(location: FindingLocation, accepted: dict[tuple[str, str], s
     if lines is None:
         return False
     return any(location.start_line <= line <= location.end_line for line in lines)
-
-
-def _validated_finding(
-    role: AgentRole,
-    finding_id: str,
-    item: Any,
-    accepted: dict[tuple[str, str], set[int]],
-) -> RawFinding | None:
-    def reject(reason: str) -> None:
-        logger.warning("finding_rejected", agent=role.value, id=finding_id, reason=reason)
-
-    try:
-        severity = Severity(str(item["severity"]).strip().lower())
-    except (KeyError, ValueError, TypeError):
-        reject("严重程度不在枚举内")
-        return None
-    try:
-        location = FindingLocation.model_validate(item["location"])
-    except (KeyError, ValidationError):
-        reject("位置字段不完整或不合法")
-        return None
-    if not _location_known(location, accepted):
-        reject("行号不在可引用范围内")
-        return None
-    kind = str(item.get("kind") or "").strip()
-    description = str(item.get("description") or "").strip()
-    suggestion = str(item.get("suggestion") or "").strip()
-    if not kind or not description or not suggestion:
-        reject("意见字段不完整")
-        return None
-    raw_evidence = item.get("evidence") or []
-    if not isinstance(raw_evidence, list):
-        reject("证据引用必须是数组")
-        return None
-    try:
-        return RawFinding(
-            id=finding_id,
-            agent=role,
-            location=location,
-            kind=kind,
-            description=description,
-            severity=severity,
-            suggestion=suggestion,
-            confidence=float(item.get("confidence", 0.0)),
-            trigger=str(item.get("trigger") or ""),
-            impact=str(item.get("impact") or ""),
-            evidence=tuple(EvidenceRef.model_validate(ref) for ref in raw_evidence),
-        )
-    except (ValidationError, TypeError, ValueError) as exc:
-        reject(str(exc))
-        return None

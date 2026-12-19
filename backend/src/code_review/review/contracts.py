@@ -142,6 +142,27 @@ class AgentRunFailure(BaseModel):
     reason: str
 
 
+class ToolPolicy(BaseModel):
+    """评审 Agent 的仓库工具预算：轮数、每轮调用数、结果条数与字节数上限。"""
+
+    max_rounds: int = Field(default=3, ge=1)
+    max_calls_per_round: int = Field(default=6, ge=1)
+    max_results: int = Field(default=20, ge=1)
+    max_bytes: int = Field(default=4_000, ge=1)
+
+
+class ToolEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    agent: str
+    round: int
+    tool: str
+    arguments: str
+    status: str
+    truncated: bool
+    duration_ms: int
+
+
 class TokenUsage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -194,6 +215,7 @@ class ReviewConfig(BaseModel):
     max_context_bytes: int = 24_000
     max_input_bytes: int = 200_000
     input_context_lines: int = Field(default=3, ge=0)
+    tool_policy: ToolPolicy = Field(default_factory=ToolPolicy)
     dedup_enabled: bool = True
     arbitration_enabled: bool = True
     arbitration_max_rounds: int = Field(default=10, ge=1)
@@ -217,6 +239,7 @@ class AgentBatchResult(BaseModel):
     usage: TokenUsage = TokenUsage()
     prompt_versions: dict[str, str] = Field(default_factory=dict)
     rejected_count: int = 0
+    tool_events: tuple[ToolEvent, ...] = ()
 
 
 class ArbitrationDecision(BaseModel):
@@ -271,6 +294,8 @@ class ReviewResult(BaseModel):
     input_budget: int = 0
     input_truncated: bool = False
     input_ratio: float = 1.0
+    rules_used: tuple[str, ...] = ()
+    tool_events: tuple[ToolEvent, ...] = ()
     raw_findings: tuple[RawFinding, ...] = ()
     arbitration: tuple[ArbitrationDecision, ...] = ()
     arbitration_failures: tuple[str, ...] = ()

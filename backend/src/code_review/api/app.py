@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -50,18 +50,21 @@ logger = structlog.get_logger()
 
 
 def _build_snapshots(
-    *, uploads: UploadStore, checkout_root: Path, github_token: str | None
+    *,
+    uploads: UploadStore,
+    checkout_root: Path,
+    remote_base: str,
+    client_factory: Callable[[str | None], GitHubClient] | None = None,
 ) -> SnapshotBuilder:
-    headers = {"Authorization": f"Bearer {github_token}"} if github_token else {}
-
-    def factory() -> GitHubClient:
+    def default_factory(token: str | None = None) -> GitHubClient:
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
         return GitHubClient(httpx.AsyncClient(headers=headers, timeout=30.0, follow_redirects=True))
 
     return SnapshotBuilder(
         uploads=uploads,
-        github_client_factory=factory,
+        github_client_factory=client_factory or default_factory,
         checkout_root=checkout_root,
-        github_token=github_token,
+        remote_base=remote_base,
     )
 
 
@@ -73,6 +76,9 @@ def create_app(
     repository_verifier: RepositoryVerifier | None = None,
     review_engine: ReviewEngine | None = None,
     run_worker_loop: bool = False,
+    snapshot_remote_base: str = "https://github.com",
+    github_client_factory: Callable[[str | None], GitHubClient] | None = None,
+    checkout_root: Path | None = None,
 ) -> FastAPI:
     engine = None
     if sessionmaker is None:
@@ -126,8 +132,9 @@ def create_app(
     github_token = settings.github_token.get_secret_value() or None
     snapshots = _build_snapshots(
         uploads=uploads,
-        checkout_root=Path("runtime/repos/reviews"),
-        github_token=github_token,
+        checkout_root=checkout_root or Path("runtime/repos/reviews"),
+        remote_base=snapshot_remote_base,
+        client_factory=github_client_factory,
     )
     review_service = ReviewService(
         sessionmaker,
@@ -138,6 +145,7 @@ def create_app(
         uploads=uploads,
         snapshot_builder=snapshots,
         model_name=settings.llm_model_name,
+        fernet_key=settings.repo_credential_key.get_secret_value(),
         github_token=github_token,
     )
     worker = ReviewWorker(
@@ -147,6 +155,7 @@ def create_app(
         service=review_service,
         engine=review_engine,
         canceller=review_service.cancels,
+        checkout_root=checkout_root or Path("runtime/repos/reviews"),
     )
     app.state.mail = mail
     app.state.tasks = tasks

@@ -38,6 +38,7 @@ def render_markdown(task: ReviewTask, result: ReviewResult) -> str:
         f"- 成功维度: {_join_roles(result.coverage.succeeded)}",
         f"- 失败维度: {_render_failures(result)}",
         *_input_coverage_lines(result.coverage),
+        *([f"- 查证次数: {len(result.tool_events)} 次"] if result.tool_events else []),
         *(
             [
                 "- **输入已截断: 保留 "

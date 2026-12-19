@@ -189,6 +189,19 @@ async def test_cross_project_report_events_and_download_are_denied(
     assert events.status_code == 404
 
 
+async def test_repository_level_requires_pull_request(client: httpx.AsyncClient) -> None:
+    owner_headers = await make_user(client, "owner@example.com")
+    project_id = await create_project(client, owner_headers)
+
+    rejected = await client.post(
+        f"/api/projects/{project_id}/reviews",
+        json={"snippet": "VALUE = 1\n", "context_level": "repository"},
+        headers=owner_headers,
+    )
+    assert rejected.status_code == 400
+    assert "repository" in rejected.json()["detail"]
+
+
 async def test_member_deletes_only_own_review(
     client: httpx.AsyncClient, sessionmaker: Any
 ) -> None:

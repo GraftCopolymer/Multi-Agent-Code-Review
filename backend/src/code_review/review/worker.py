@@ -1,7 +1,9 @@
 """单进程评审运行器：原子领取排队任务，共用评审引擎，终态拒绝迟到写入。"""
 
 import asyncio
+import shutil
 import uuid
+from pathlib import Path
 
 import structlog
 
@@ -27,6 +29,7 @@ class ReviewWorker:
         service: ReviewService,
         engine: ReviewEngine | None,
         canceller: CancelRegistry,
+        checkout_root: Path,
         poll_seconds: float = 0.5,
     ) -> None:
         self._tasks = tasks
@@ -35,11 +38,15 @@ class ReviewWorker:
         self._service = service
         self._engine = engine
         self._cancels = canceller
+        self._checkout_root = checkout_root
         self._poll_seconds = poll_seconds
 
     async def recover(self) -> int:
         """进程启动恢复：运行中的任务标记为中断失败，排队任务保留待领。"""
         count = await self._tasks.mark_interrupted()
+        if self._checkout_root.exists():
+            for child in self._checkout_root.iterdir():
+                shutil.rmtree(child, ignore_errors=True)
         if count:
             logger.warning("interrupted_tasks_marked_failed", count=count)
         return count
@@ -67,13 +74,14 @@ class ReviewWorker:
         if engine is None:
             raise RuntimeError("评审引擎未配置")
         self._cancels.register(task_id)
+        checkout = None
         try:
             task = await self._tasks.get(task_id)
             if task is None:
                 return
             await self._events.append(task_id, "running", {"source": task.source})
             try:
-                snapshot = await self._service.build_snapshot(task)
+                snapshot, checkout = await self._service.build_snapshot(task)
             except Exception as exc:
                 reason = f"{type(exc).__name__}: {str(exc)[:300]}"
                 logger.error("snapshot_build_failed", label=f"task:{task_id}", reason=reason)
@@ -112,6 +120,7 @@ class ReviewWorker:
                 {"conclusion": result.conclusion.verdict, "findings": len(result.final_findings)},
             )
         finally:
+            self._service.release_snapshot(checkout)
             self._cancels.release(task_id)
 
     async def _report_of(self, task_id: uuid.UUID) -> str:

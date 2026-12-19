@@ -111,6 +111,27 @@ async def test_prepare_failure_message_hides_token(tmp_path: Path) -> None:
     assert token not in str(excinfo.value)
 
 
+async def test_checkout_matches_reviewed_commit_and_hides_credentials(tmp_path: Path) -> None:
+    token = "ms-secret-token"
+    origin, first, _ = _origin(tmp_path)
+    workspace = tmp_path / "repos"
+
+    checkout = await prepare_repository(
+        str(origin),
+        commit=first,
+        fetch_ref=first,
+        workspace=workspace,
+        token=token,
+    )
+
+    # HEAD 内容对应被评审的提交
+    assert (checkout.root / "app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    # 凭证不进入检出目录的任何配置文件
+    config = (checkout.root / ".git" / "config").read_text(encoding="utf-8")
+    assert token not in config
+    assert "extraheader" not in config
+
+
 def test_cleanup_removes_checkout(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     root.mkdir()

@@ -23,7 +23,8 @@ from code_review.persistence.events import EventStore
 from code_review.persistence.results import ResultStore
 from code_review.persistence.tasks import TaskState, TaskStore
 from code_review.projects.access import ProjectRole
-from code_review.projects.service import ProjectService
+from code_review.projects.credentials import decrypt_credential
+from code_review.projects.service import ProjectService, RepoCredentialRecord
 from code_review.review.contracts import (
     AGENT_ORDER,
     AgentRole,
@@ -91,28 +92,34 @@ class QuickReviewSourceError(Exception):
 
 
 class SnapshotBuilder:
-    """把任务输入还原为评审快照：PR 走本地检出，片段与上传构造全行锚点。"""
+    """把任务输入还原为评审快照：PR 检出由 worker 负责，快照携带检出供工具读取。"""
 
     def __init__(
         self,
         *,
         uploads: UploadStore,
-        github_client_factory: Callable[[], GitHubClient],
+        github_client_factory: Callable[[str | None], GitHubClient],
         checkout_root: Path,
-        github_token: str | None = None,
+        remote_base: str = "https://github.com",
     ) -> None:
         self._uploads = uploads
         self._github_client_factory = github_client_factory
         self._checkout_root = checkout_root
-        self._github_token = github_token
+        self._remote_base = remote_base.rstrip("/")
 
-    async def build(self, task: ReviewTask) -> SourceSnapshot:
+    async def prepare(
+        self, task: ReviewTask, *, github_token: str | None = None
+    ) -> tuple[SourceSnapshot, RepositoryCheckout | None]:
         request = SubmitReview.model_validate(task.input_json or {})
         if request.pull_request is not None:
-            return await self._from_pr(request.pull_request, task)
+            return await self._from_pr(request.pull_request, task, github_token)
         if request.upload_ids:
-            return self._from_files(task, request.upload_ids)
-        return self._from_snippet(request.snippet or "")
+            return self._from_files(task, request.upload_ids), None
+        return self._from_snippet(request.snippet or ""), None
+
+    def dispose(self, checkout: RepositoryCheckout | None) -> None:
+        if checkout is not None:
+            cleanup_repository(checkout)
 
     def _from_snippet(self, snippet: str) -> SourceSnapshot:
         return SourceSnapshot(
@@ -147,25 +154,22 @@ class SnapshotBuilder:
             source_files=tuple(files),
         )
 
-    async def _from_pr(self, url: str, task: ReviewTask) -> SourceSnapshot:
+    async def _from_pr(
+        self, url: str, task: ReviewTask, github_token: str | None
+    ) -> tuple[SourceSnapshot, RepositoryCheckout]:
         ref = parse_pr_url(url)
-        client = self._github_client_factory()
+        client = self._github_client_factory(github_token)
         pr = await client.fetch_pr(ref)
-        checkout: RepositoryCheckout | None = None
-        try:
-            checkout = await prepare_repository(
-                f"https://github.com/{pr.repository_id}.git",
-                commit=pr.head_sha,
-                fetch_ref=f"refs/pull/{pr.number}/head",
-                workspace=self._checkout_root / str(task.id),
-                token=self._github_token,
-                base_ref=pr.base_ref,
-                merge_base=pr.merge_base_sha,
-            )
-            return snapshot_from_pr(pr, checkout)
-        finally:
-            if checkout is not None:
-                cleanup_repository(checkout)
+        checkout = await prepare_repository(
+            f"{self._remote_base}/{pr.repository_id}.git",
+            commit=pr.head_sha,
+            fetch_ref=f"refs/pull/{pr.number}/head",
+            workspace=self._checkout_root / str(task.id),
+            token=github_token,
+            base_ref=pr.base_ref,
+            merge_base=pr.merge_base_sha,
+        )
+        return snapshot_from_pr(pr, checkout), checkout
 
 
 class ReviewService:
@@ -180,6 +184,7 @@ class ReviewService:
         uploads: UploadStore,
         snapshot_builder: SnapshotBuilder,
         model_name: str,
+        fernet_key: str = "",
         github_token: str | None = None,
     ) -> None:
         self._sessionmaker = sessionmaker
@@ -190,22 +195,42 @@ class ReviewService:
         self._uploads = uploads
         self._snapshots = snapshot_builder
         self._model_name = model_name
+        self._fernet_key = fernet_key
         self._github_token = github_token
         self.cancels = CancelRegistry()
 
-    def github_client_factory(self) -> GitHubClient:
-        headers = {"Authorization": f"Bearer {self._github_token}"} if self._github_token else {}
+    def github_client_factory(self, token: str | None = None) -> GitHubClient:
+        bearer = token or self._github_token
+        headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
         client = httpx.AsyncClient(headers=headers, timeout=30.0, follow_redirects=True)
         return GitHubClient(client)
 
-    async def build_snapshot(self, task: ReviewTask) -> SourceSnapshot:
-        return await self._snapshots.build(task)
+    async def build_snapshot(
+        self, task: ReviewTask
+    ) -> tuple[SourceSnapshot, RepositoryCheckout | None]:
+        token = (
+            await self.repository_token(task.project_id) if task.project_id is not None else None
+        )
+        return await self._snapshots.prepare(task, github_token=token)
+
+    def release_snapshot(self, checkout: RepositoryCheckout | None) -> None:
+        self._snapshots.dispose(checkout)
+
+    async def repository_token(self, project_id: UUID) -> str | None:
+        """解密项目私库凭证；未配置凭证或密钥时返回 None（公共仓库匿名访问）。"""
+        async with self._sessionmaker() as session:
+            record = await session.get(RepoCredentialRecord, project_id)
+        if record is None or not self._fernet_key:
+            return None
+        return decrypt_credential(record.encrypted, self._fernet_key).token or None
 
     async def submit(
         self, actor: User, request: SubmitReview, *, project_id: UUID | None = None
     ) -> ReviewTask:
         if project_id is None and request.pull_request is not None:
             raise QuickReviewSourceError()
+        if request.context_level == "repository" and request.pull_request is None:
+            raise ValueError("仅 PR 评审支持 repository 上下文等级")
         if project_id is not None and await self._projects.actor_role(actor.id, project_id) is None:
             raise TaskAccessDeniedError()
 

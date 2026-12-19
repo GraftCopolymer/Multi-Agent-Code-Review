@@ -6,6 +6,10 @@ PR 评审的 diff 与源文件来自本地无 blob 检出（`docs/local-diff.md`
 
 后端网络调用采用 Python 异步接口。GitHub、模型服务和 Qdrant 分别使用 `httpx.AsyncClient`、`openai.AsyncOpenAI` 和 `qdrant_client.AsyncQdrantClient`。
 
+## 运行要求
+
+服务主机需安装 Git：PR 评审基于本地无 blob 检出计算 diff（见 `docs/local-diff.md`）。
+
 ## 本地命令
 
 工程本身已是可安装包（`uv sync` 时以 editable 方式装入 `.venv`），因此 `code_review.*` 的 import 在任何运行方式下都能解析，无需 `PYTHONPATH=src`。

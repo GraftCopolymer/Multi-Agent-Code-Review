@@ -25,6 +25,8 @@ class ReviewEngine:
         self._prompts = prompts
 
     async def review(self, snapshot: SourceSnapshot, config: ReviewConfig) -> ReviewResult:
+        if config.context_level == "repository" and snapshot.repository is None:
+            raise ValueError("repository 上下文等级需要仓库检出")
         budgeted, truncated = truncate_diff(
             snapshot.raw_input,
             max_bytes=config.max_input_bytes,
@@ -40,7 +42,9 @@ class ReviewEngine:
             max_context_bytes=config.max_context_bytes,
             context_level=config.context_level,
         )
-        batch = await run_agents(context, config, self._model, prompts=self._prompts)
+        batch = await run_agents(
+            context, config, self._model, prompts=self._prompts, repository=snapshot.repository
+        )
         outcome = await arbitrate(
             batch.raw_findings,
             context,
@@ -61,6 +65,7 @@ class ReviewEngine:
             input_budget=config.max_input_bytes,
             input_truncated=truncated,
             input_ratio=round(actual_bytes / original_bytes, 4) if original_bytes else 1.0,
+            tool_events=batch.tool_events,
             raw_findings=batch.raw_findings,
             arbitration=outcome.decisions,
             arbitration_failures=outcome.failures,

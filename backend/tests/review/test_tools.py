@@ -74,3 +74,16 @@ async def test_paths_cannot_escape_checkout(tmp_path: Path, path: str) -> None:
 
     with pytest.raises(ValueError):
         await tools.read_lines(path, 1, 1)
+
+
+async def test_symlink_target_outside_checkout_is_rejected(tmp_path: Path) -> None:
+    checkout = _checkout(tmp_path)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET", encoding="utf-8")
+    (checkout.root / "link.txt").symlink_to(secret)
+    tools = RepositoryTools(checkout)
+
+    with pytest.raises(ValueError):
+        await tools.read_lines("link.txt", 1, 1)
+    hits = await tools.search_text("SECRET")
+    assert hits == []

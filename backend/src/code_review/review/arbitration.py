@@ -1,4 +1,5 @@
-import asyncio
+"""仲裁 Agent：意见聚合、语义去重与冲突裁决，经 submit_arbitration 工具提交，多轮查证。"""
+
 from typing import Any, Literal
 
 import structlog
@@ -7,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from code_review.ingestion.repository import RepositoryCheckout
 from code_review.parsing.context import ReviewContext
 from code_review.prompting.templates import PromptLibrary
+from code_review.review.agents import BaseAgent
 from code_review.review.contracts import (
     SEVERITY_RANK,
     ArbitrationDecision,
@@ -18,14 +20,19 @@ from code_review.review.contracts import (
     TokenUsage,
     ToolCall,
 )
-from code_review.review.model import ModelClient, ModelRequest, ModelResult
-from code_review.review.tooling import JsonTool, Tool, ToolRegistry
+from code_review.review.model import ModelClient
+from code_review.review.tooling import DispatchDetail, JsonTool, ToolRegistry
 from code_review.review.tools import repository_tools
 
 logger = structlog.get_logger()
 
 _TOOL_NAME = "submit_arbitration"
 _LABEL = "arbitration"
+
+_WRAP_UP_INSTRUCTION = (
+    "查证轮数已用尽。请立即调用 submit_arbitration 提交当前证据下能得出的裁决；"
+    "证据不足的意见用 needs_review 保留待复核，不要再请求更多材料。"
+)
 
 
 class FinalOverrideInput(BaseModel):
@@ -113,10 +120,12 @@ class SubmitArbitrationTool(JsonTool[ArbitrationToolInput]):
         self._findings_by_id = findings_by_id
         self._state = state
 
-    def _invalid_params(self, call: ToolCall, exc: ValidationError) -> ChatMessage:
+    def _invalid_params(self, call: ToolCall, exc: ValidationError) -> DispatchDetail:
         reason = f"工具参数不合法: {exc.error_count()} 处错误"
         self._state.failures.append(reason)
-        return ChatMessage(role="tool", content=reason, tool_call_id=call.id)
+        return DispatchDetail(
+            ChatMessage(role="tool", content=reason, tool_call_id=call.id), "invalid_params", False
+        )
 
     async def invoke(self, payload: ArbitrationToolInput) -> dict[str, Any]:
         feedback = [
@@ -124,6 +133,72 @@ class SubmitArbitrationTool(JsonTool[ArbitrationToolInput]):
             for index, decision in enumerate(payload.decisions)
         ]
         return {"results": feedback}
+
+
+class ArbitrationAgent(BaseAgent):
+    """仲裁 Agent：多轮仓库查证 + submit_arbitration 裁决提交 + 预算耗尽收尾。"""
+
+    def __init__(
+        self,
+        *,
+        model: ModelClient,
+        config: ReviewConfig,
+        raw_findings: tuple[RawFinding, ...],
+        context: ReviewContext,
+        prompts: PromptLibrary | None = None,
+        repository: RepositoryCheckout | None = None,
+    ) -> None:
+        self._raw_findings = raw_findings
+        self._state = _State()
+        self._findings_by_id = {finding.id: finding for finding in raw_findings}
+        submit_tool = SubmitArbitrationTool(config, self._findings_by_id, self._state)
+        tools: list[Any] = [submit_tool]
+        if repository is not None:
+            tools.extend(repository_tools(repository))
+        super().__init__(
+            model=model,
+            model_name=config.model,
+            label=_LABEL,
+            registry=ToolRegistry(tools, label=_LABEL),
+            max_rounds=config.arbitration_max_rounds,
+            max_calls_per_round=None,
+            timeout=config.request_timeout_seconds,
+            temperature=config.temperature,
+            seed=config.seed,
+        )
+        library = prompts if prompts is not None else PromptLibrary()
+        prompt = library.render_arbitration(context, raw_findings, config)
+        self._messages: list[ChatMessage] = list(prompt.messages)
+        self._prompt_version = prompt.version
+        self._config = config
+        self._submit_registry = ToolRegistry((submit_tool,), label=_LABEL)
+
+    def wrap_up_instruction(self) -> str:
+        return _WRAP_UP_INSTRUCTION
+
+    def on_unknown_tool(self, call: ToolCall, round_index: int) -> None:
+        self._state.failures.append(f"未知工具: {call.name}")
+
+    async def run(self) -> ArbitrationOutcome:
+        outcome = await self.run_loop(self._messages)
+        usage = outcome.usage
+        if outcome.failure is not None:
+            self._state.failures.append(outcome.failure)
+        elif outcome.budget_exhausted:
+            if not self._state.decisions:
+                extra = await self.final_call(
+                    self._messages,
+                    instruction=self.wrap_up_instruction(),
+                    registry=self._submit_registry,
+                )
+                usage = usage + extra.usage
+                if extra.failure is not None:
+                    self._state.failures.append(extra.failure)
+                elif not self._state.decisions:
+                    self._state.failures.append("仲裁轮数耗尽，收尾调用未提交任何裁决")
+        elif outcome.finish_reason == "length":
+            self._state.failures.append("仲裁模型输出因长度限制被截断")
+        return _finalize(self._raw_findings, self._state, usage, self._prompt_version)
 
 
 async def arbitrate(
@@ -137,104 +212,15 @@ async def arbitrate(
 ) -> ArbitrationOutcome:
     if len(raw_findings) < 2 or (not config.dedup_enabled and not config.arbitration_enabled):
         return _finalize(raw_findings, _State(), TokenUsage(), None)
-    library = prompts if prompts is not None else PromptLibrary()
-    prompt = library.render_arbitration(context, raw_findings, config)
-    state = _State()
-    findings_by_id = {finding.id: finding for finding in raw_findings}
-    submit_tool = SubmitArbitrationTool(config, findings_by_id, state)
-    tools: list[Tool] = [submit_tool]
-    if repository is not None:
-        tools.extend(repository_tools(repository))
-    registry = ToolRegistry(tools, label=_LABEL)
-    messages: list[ChatMessage] = list(prompt.messages)
-    usage = TokenUsage()
-    timeout_reason = f"仲裁模型调用超过 {config.request_timeout_seconds}s 超时"
-    for round_index in range(1, config.arbitration_max_rounds + 1):
-        request = ModelRequest(
-            model=config.model,
-            messages=tuple(messages),
-            temperature=config.temperature,
-            seed=config.seed,
-            label=f"{_LABEL}:round-{round_index}",
-            tools=registry.specs(),
-        )
-        try:
-            async with asyncio.timeout(config.request_timeout_seconds):
-                result: ModelResult = await model.complete(request)
-        except TimeoutError:
-            state.failures.append(timeout_reason)
-            break
-        except Exception as exc:
-            reason = f"仲裁模型调用失败: {type(exc).__name__}: {str(exc)[:200]}"
-            logger.warning("arbitration_call_failed", label=request.label, reason=reason)
-            state.failures.append(reason)
-            break
-        usage = usage + TokenUsage(
-            input_tokens=result.input_tokens or 0, output_tokens=result.output_tokens or 0
-        )
-        if not result.tool_calls:
-            if result.finish_reason == "length":
-                state.failures.append("仲裁模型输出因长度限制被截断")
-            break
-        messages.append(
-            ChatMessage(role="assistant", content=result.text, tool_calls=result.tool_calls)
-        )
-        for call in result.tool_calls:
-            if not registry.knows(call.name):
-                state.failures.append(f"未知工具: {call.name}")
-            messages.append(await registry.dispatch(call))
-    else:
-        # 轮数耗尽且模型仍在查证：去掉浏览工具再要一轮，只保留裁决提交通道
-        if not state.decisions:
-            usage = usage + await _force_final_submission(
-                model, messages, submit_tool, config, state
-            )
-    return _finalize(raw_findings, state, usage, prompt.version)
-
-
-async def _force_final_submission(
-    model: ModelClient,
-    messages: list[ChatMessage],
-    submit_tool: SubmitArbitrationTool,
-    config: ReviewConfig,
-    state: _State,
-) -> TokenUsage:
-    submit_registry = ToolRegistry((submit_tool,), label=_LABEL)
-    instruction = ChatMessage(
-        role="user",
-        content=(
-            "查证轮数已用尽。请立即调用 submit_arbitration 提交当前证据下能得出的裁决；"
-            "证据不足的意见用 needs_review 保留待复核，不要再请求更多材料。"
-        ),
+    agent = ArbitrationAgent(
+        model=model,
+        config=config,
+        raw_findings=raw_findings,
+        context=context,
+        prompts=prompts,
+        repository=repository,
     )
-    request = ModelRequest(
-        model=config.model,
-        messages=(*messages, instruction),
-        temperature=config.temperature,
-        seed=config.seed,
-        label=f"{_LABEL}:wrap-up",
-        tools=submit_registry.specs(),
-    )
-    try:
-        async with asyncio.timeout(config.request_timeout_seconds):
-            result: ModelResult = await model.complete(request)
-    except TimeoutError:
-        state.failures.append(f"仲裁收尾调用超过 {config.request_timeout_seconds}s 超时")
-        return TokenUsage()
-    except Exception as exc:
-        reason = f"仲裁收尾调用失败: {type(exc).__name__}: {str(exc)[:200]}"
-        logger.warning("arbitration_wrap_up_failed", label=request.label, reason=reason)
-        state.failures.append(reason)
-        return TokenUsage()
-    for call in result.tool_calls:
-        if not submit_registry.knows(call.name):
-            state.failures.append(f"未知工具: {call.name}")
-        await submit_registry.dispatch(call)
-    if not state.decisions:
-        state.failures.append("仲裁轮数耗尽，收尾调用未提交任何裁决")
-    return TokenUsage(
-        input_tokens=result.input_tokens or 0, output_tokens=result.output_tokens or 0
-    )
+    return await agent.run()
 
 
 def _apply_decision(
