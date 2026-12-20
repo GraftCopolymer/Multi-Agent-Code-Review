@@ -31,3 +31,4 @@ backend/experiments/runs/
 backend/runtime/
 # Brainstorming companion sessions (visual companion mockups)
 .superpowers/
+.worktrees/
