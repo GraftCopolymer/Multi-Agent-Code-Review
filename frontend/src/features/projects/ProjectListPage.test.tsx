@@ -91,6 +91,7 @@ describe("ProjectListPage", () => {
 
     // 关键字搜索进 URL 并过滤（回车触发 onSearch）
     const search = screen.getByPlaceholderText(/搜索项目名/);
+    console.log("SEARCH-VAL:", search.getAttribute("value"), "| DOM:", document.body.innerHTML.includes("支付服务"));
     await userEvent.type(search, "支付{enter}");
     await waitFor(() => {
       expect(screen.getByText("支付服务")).toBeInTheDocument();

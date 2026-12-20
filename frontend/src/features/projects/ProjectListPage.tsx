@@ -1,6 +1,6 @@
 import { Button, Card, Input, Modal, Space, Typography } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
@@ -16,6 +16,7 @@ export function ProjectListPage() {
   const { data: projects, isLoading } = useQuery({
     queryKey: ["projects", scope, keyword],
     queryFn: () => apiGet<ProjectOut[]>("/api/projects"),
+    placeholderData: keepPreviousData,
   });
 
   const visible = (projects ?? []).filter((project) => {
