@@ -3,7 +3,6 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { TaskViewItem } from "../../api/types";
 import { TaskRow } from "./TaskRow";
-import type { TaskFeedParams } from "./useTasks";
 
 export function FilterPills({
   label,
