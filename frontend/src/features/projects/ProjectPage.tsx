@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ProjectDetail, TaskViewItem } from "../../api/types";
 import { TaskRow } from "../reviews/TaskRow";
+import { NewReviewForm } from "./NewReviewForm";
 
 /** 项目页：面包屑 + 三个 tab（任务历史 / 发起评审 / 设置）。 */
 /** 项目页：面包屑 + 三个 tab（任务历史 / 发起评审 / 设置）。 */
@@ -35,7 +36,7 @@ export function ProjectPage() {
       <Tabs
         items={[
           { key: "tasks", label: "任务历史", children: <ProjectTasksTab projectId={project.id} /> },
-          { key: "new", label: "发起评审", children: <Placeholder label="发起评审（Task 12）" /> },
+          { key: "new", label: "发起评审", children: <NewReviewForm projectId={project.id} /> },
           { key: "settings", label: "设置", children: <Placeholder label="设置（Task 17–19）" /> },
         ]}
       />
