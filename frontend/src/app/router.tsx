@@ -1,4 +1,4 @@
-import { Navigate, type RouteObject } from "react-router-dom";
+import { type RouteObject } from "react-router-dom";
 import { RequireAuth } from "./auth";
 import { ProjectPage, ProjectTasksTab } from "../features/projects/ProjectPage";
 
