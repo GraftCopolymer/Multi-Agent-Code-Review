@@ -162,7 +162,7 @@ async def test_project_list_carries_card_fields(
         assert card["last_verdict"] == "yellow"
 
         # 无仓库 / 无规范 / 无任务的项目字段为空
-        empty = await client.post("/api/projects", json={"name": "空项目"}, headers=owner)
+        await client.post("/api/projects", json={"name": "空项目"}, headers=owner)
         listed_again = (await client.get("/api/projects", headers=owner)).json()
         empty_card = next(item for item in listed_again if item["name"] == "空项目")
         assert empty_card["repository"] is None
