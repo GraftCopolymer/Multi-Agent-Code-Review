@@ -1,4 +1,4 @@
-import { Button, Card, Drawer, Input, Space, Typography, Upload } from "antd";
+import { Button, Drawer, Input, Typography, Upload } from "antd";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet, apiPost } from "../../api/client";
