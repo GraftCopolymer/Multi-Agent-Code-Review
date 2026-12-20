@@ -1,0 +1,155 @@
+/** 后端契约的 TS 映射（与 code_review.review.contracts / API 序列化对齐）。 */
+
+export type TaskState =
+  | "queued"
+  | "running"
+  | "cancelling"
+  | "cancelled"
+  | "completed"
+  | "partial"
+  | "failed";
+
+export interface ProgressInfo {
+  done: number;
+  total: number;
+}
+
+export interface TaskViewItem {
+  task_id: string;
+  project_id: string | null;
+  project_name: string | null;
+  is_quick: boolean;
+  trigger: string;
+  source: string;
+  target_kind: string;
+  target_object_key: string;
+  target_version: string;
+  state: TaskState;
+  conclusion: "green" | "yellow" | "red" | null;
+  created_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  progress: ProgressInfo | null;
+}
+
+export interface Paginated<T> {
+  items: T[];
+  total: number;
+}
+
+export interface TaskOut {
+  task_id: string;
+  state: TaskState;
+  source: string;
+  trigger: string;
+  requested_by: string | null;
+  target_kind: string;
+  target_object_key: string;
+  target_version: string;
+  created_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  has_result: boolean;
+  conclusion: "green" | "yellow" | "red" | null;
+  config_snapshot: Record<string, unknown>;
+}
+
+export interface FindingLocation {
+  path: string;
+  side: "old" | "new";
+  start_line: number;
+  end_line: number;
+}
+
+export interface FinalFinding {
+  id: string;
+  location: FindingLocation;
+  kind: string;
+  description: string;
+  severity: "critical" | "high" | "medium" | "low";
+  suggestion: string;
+  confidence: number;
+  source_ids: string[];
+  decision_ids: string[];
+}
+
+export interface RawFinding {
+  id: string;
+  agent: string;
+  location: FindingLocation;
+  kind: string;
+  description: string;
+  severity: FinalFinding["severity"];
+  suggestion: string;
+  confidence: number;
+  trigger: string;
+  impact: string;
+  evidence: FindingLocation[];
+}
+
+export interface ArbitrationDecision {
+  id: string;
+  kind: "merged" | "conflict_resolved" | "dismissed" | "kept" | "needs_review";
+  source_ids: string[];
+  rationale: string;
+}
+
+export interface FileSnapshotMeta {
+  path: string;
+  status: string;
+  changed_lines: number[];
+}
+
+export interface ReviewResult {
+  state: "completed" | "partial" | "failed";
+  version: string;
+  merge_base: string | null;
+  input_bytes: number;
+  input_budget: number;
+  input_truncated: boolean;
+  input_ratio: number;
+  rules_used: string[];
+  tool_events: unknown[];
+  raw_findings: RawFinding[];
+  superseded_findings: RawFinding[];
+  reloads: { from_head: string; to_head: string; status: "applied" | "failed"; reason: string | null }[];
+  arbitration: ArbitrationDecision[];
+  arbitration_failures: string[];
+  final_findings: FinalFinding[];
+  coverage: {
+    complete: boolean;
+    attempted: string[];
+    succeeded: string[];
+    failed: { agent: string; reason: string }[];
+    input_complete: boolean;
+    input_files_declared: number | null;
+    input_files_in_diff: number | null;
+  };
+  conclusion: { verdict: "red" | "yellow" | "green"; rationale: string };
+  usage: { input_tokens: number; output_tokens: number };
+  prompt_versions: Record<string, string>;
+  file_snapshots: FileSnapshotMeta[];
+}
+
+export interface RepositoryLink {
+  owner: string;
+  repo: string;
+  default_branch: string;
+}
+
+export interface ProjectOut {
+  id: string;
+  name: string;
+  role: "owner" | "admin" | "member";
+  created_at: string;
+  repository: RepositoryLink | null;
+  rules_version: number | null;
+  task_count: number;
+  last_verdict: "green" | "yellow" | "red" | null;
+}
+
+export interface Me {
+  id: string;
+  email: string;
+  username: string;
+}
