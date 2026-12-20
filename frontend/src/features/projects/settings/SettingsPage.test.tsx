@@ -94,7 +94,9 @@ describe("SettingsPage", () => {
     renderAt("/projects/p1/settings/repository");
     await screen.findByText("已关联：octocat/demo");
 
+    await userEvent.clear(screen.getByPlaceholderText("仓库 Owner"));
     await userEvent.type(screen.getByPlaceholderText("仓库 Owner"), "octocat");
+    await userEvent.clear(screen.getByPlaceholderText("仓库名"));
     await userEvent.type(screen.getByPlaceholderText("仓库名"), "demo");
     await userEvent.type(screen.getByPlaceholderText(/访问令牌/), "gh-token");
     await userEvent.click(screen.getByRole("button", { name: "验证连接" }));
