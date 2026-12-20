@@ -1,6 +1,7 @@
 import { Navigate, type RouteObject } from "react-router-dom";
 import { RequireAuth } from "./auth";
 import { ProjectPage, ProjectTasksTab } from "../features/projects/ProjectPage";
+import { ExecutionPage } from "../features/reviews/ExecutionPage";
 
 function Placeholder({ label }: { label: string }) {
   return <div style={{ padding: 24 }}>{label}</div>;
@@ -29,6 +30,7 @@ export function buildRoutes(): RouteObject[] {
           ],
         },
         { path: "tasks", element: <Placeholder label="评审任务（Task 9）" /> },
+        { path: "reviews/:id/execution", element: <ExecutionPage /> },
         { path: "quick-reviews", element: <Placeholder label="快速评审（Task 16）" /> },
       ],
     },
