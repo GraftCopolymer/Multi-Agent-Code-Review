@@ -52,7 +52,9 @@ class FindingsModel:
                 }
             ]
         }
-        return ModelResult(text=json.dumps(payload, ensure_ascii=False), input_tokens=1, output_tokens=1)
+        return ModelResult(
+            text=json.dumps(payload, ensure_ascii=False), input_tokens=1, output_tokens=1
+        )
 
 
 def _library(tmp_path: Any) -> Any:
