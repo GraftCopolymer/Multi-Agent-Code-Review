@@ -43,12 +43,12 @@ export function ProjectPage() {
   );
 }
 
-export function ProjectTasksTab({ projectId }: { projectId: string }) {
+export function ProjectTasksTab({ projectId }: { projectId?: string }) {
   const { data } = useQuery({
     queryKey: ["project-reviews", projectId],
     queryFn: () =>
       apiGet<{ items: TaskViewItem[]; total: number }>(
-        `/api/projects/${projectId}/reviews`,
+        `/api/projects/${projectId ?? ""}/reviews`,
       ),
   });
   const items = data?.items ?? [];
