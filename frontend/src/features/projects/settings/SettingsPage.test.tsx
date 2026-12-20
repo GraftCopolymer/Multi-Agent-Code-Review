@@ -77,7 +77,7 @@ describe("SettingsPage", () => {
         expect(await screen.findByText("安全")).toBeInTheDocument();
     expect(screen.getByText("逻辑与边界")).toBeInTheDocument();
     // 关闭性能 Agent 并保存
-    await userEvent.click(screen.getByRole("button", { name: /性能 开/ }));
+    await userEvent.click(screen.getByRole("switch", { name: "性能 开关" }));
     await userEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
     await waitFor(() => {

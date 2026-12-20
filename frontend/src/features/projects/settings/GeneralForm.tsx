@@ -53,6 +53,7 @@ export function GeneralForm({
         <div key={agent.key} style={{ marginBottom: 10 }}>
           <Typography.Text strong>{AGENT_LABELS[agent.key] ?? agent.key}</Typography.Text>
           <Switch
+            aria-label={`${AGENT_LABELS[agent.key]} 开关`}
             checked={enabled.includes(agent.key)}
             onChange={(checked) =>
               setEnabled((current) =>
