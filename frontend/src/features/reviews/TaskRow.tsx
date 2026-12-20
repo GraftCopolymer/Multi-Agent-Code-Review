@@ -24,6 +24,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
       ? (item.conclusion as Verdict | null)
       : null;
   const running = item.state === "running" || item.state === "queued" || item.state === "cancelling";
+  const hasReport = item.state === "completed" || item.state === "partial";
 
   const stamp = stampLabel(item);
   const stampColor: Record<string, CSSProperties> = {
@@ -108,10 +109,10 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
         </span>
       )}
       <Link
-        to={running ? `/reviews/${item.task_id}/execution` : `/reviews/${item.task_id}`}
+        to={hasReport ? `/reviews/${item.task_id}` : `/reviews/${item.task_id}/execution`}
         style={{ color: resolved === "dark" ? "#7C93F0" : "#2C4FC4", fontSize: 12.5, whiteSpace: "nowrap" }}
       >
-        {running ? "查看进度" : "查看报告"}
+        {hasReport ? "查看报告" : "查看进度"}
       </Link>
     </div>
   );
