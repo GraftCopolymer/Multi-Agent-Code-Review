@@ -1,0 +1,110 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider } from "../../theme/ThemeProvider";
+import { QuickReviewPage } from "./QuickReviewPage";
+
+const { apiGet, apiPost } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
+vi.mock("../../api/client", () => ({
+  apiGet,
+  apiPost,
+  apiText: vi.fn(),
+  setToken: vi.fn(),
+  getToken: vi.fn(() => "tok"),
+  ApiError: class ApiError extends Error {},
+}));
+
+const history = [
+  {
+    task_id: "11111111-1111-4111-8111-111111111111",
+    state: "completed",
+    source: "snippet",
+    trigger: "manual",
+    requested_by: "u1",
+    target_kind: "snippet",
+    target_object_key: "片段 def refund(order): …",
+    target_version: "local",
+    created_at: "2026-12-20T10:00:00Z",
+    started_at: null,
+    ended_at: null,
+    has_result: true,
+    conclusion: "yellow",
+    config_snapshot: {},
+  },
+];
+
+function qc() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+function renderAt(initial = "/quick-reviews") {
+  return render(
+    <ThemeProvider>
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter initialEntries={[initial]}>
+          <Routes>
+            <Route path="/quick-reviews" element={<QuickReviewPage />} />
+            <Route path="/reviews/:id/execution" element={<div>进度页占位</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem("review.token", "tok");
+  apiGet.mockReset();
+  apiGet.mockResolvedValue({ items: history, total: 1 });
+  apiPost.mockReset();
+});
+
+describe("QuickReviewPage", () => {
+  it("opens the drawer from query and submits a snippet", async () => {
+    apiPost.mockResolvedValue({ task_id: "t-new" });
+    const user = userEvent.setup();
+    renderAt("/quick-reviews?new=1");
+
+    const area = await screen.findByPlaceholderText(/粘贴代码片段/);
+    await user.type(area, "VALUE = 1\n");
+    await user.click(screen.getByRole("button", { name: "提交评审" }));
+
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledTimes(1);
+      expect(apiPost).toHaveBeenCalledWith("/api/quick-reviews", { snippet: "VALUE = 1\n" });
+    });
+    await waitFor(() => {
+      expect(screen.getByText("进度页占位")).toBeInTheDocument();
+    });
+  });
+
+  it("shows history rows with verdict and report link", async () => {
+    renderAt();
+
+    expect(await screen.findByText("我的快速评审历史")).toBeInTheDocument();
+    expect(await screen.findByText("YELLOW")).toBeInTheDocument();
+    expect(screen.getByText("查看报告")).toBeInTheDocument();
+  });
+
+  it("blocks double submission with loading state", async () => {
+    let resolveSubmission: (value: { task_id: string }) => void = () => {};
+    apiPost.mockImplementation(
+      () => new Promise((resolve) => (resolveSubmission = resolve)),
+    );
+    const user = userEvent.setup();
+    renderAt("/quick-reviews?new=1");
+
+    const area = await screen.findByPlaceholderText(/粘贴代码片段/);
+    await user.type(area, "VALUE = 1\n");
+    const submit = screen.getByRole("button", { name: "提交评审" });
+    await user.click(submit);
+    await user.click(submit);
+    resolveSubmission({ task_id: "t-new" });
+    await waitFor(() => {
+      expect(screen.getByText("进度页占位")).toBeInTheDocument();
+    });
+  });
+});

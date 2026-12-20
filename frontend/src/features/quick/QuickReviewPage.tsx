@@ -1,0 +1,170 @@
+import { Button, Card, Drawer, Input, Space, Typography, Upload } from "antd";
+import { useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { apiGet, apiPost } from "../../api/client";
+import type { TaskOut } from "../../api/types";
+import { TaskRow } from "../reviews/TaskRow";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
+
+/** 快速评审菜单：发起入口（抽屉）+ 个人历史，一页完成全流程。 */
+export function QuickReviewPage() {
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const open = params.get("new") === "1";
+
+  const { data } = useQuery({
+    queryKey: ["quick-reviews"],
+    queryFn: () => apiGet<{ items: TaskOut[]; total: number }>("/api/quick-reviews"),
+    placeholderData: keepPreviousData,
+  });
+
+  function patch(next: Record<string, string | undefined>) {
+    const search = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(next)) {
+      if (value === undefined) search.delete(key);
+      else search.set(key, value);
+    }
+    setParams(search);
+  }
+
+  return (
+    <div>
+      <div
+        style={{
+          border: "2px dashed #2C4FC4",
+          borderRadius: 8,
+          padding: "18px 16px",
+          textAlign: "center",
+          marginBottom: 16,
+        }}
+      >
+        <Typography.Text strong style={{ fontSize: 15 }}>
+          ⚡ 发起一次快速评审
+        </Typography.Text>
+        <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12.5, marginTop: 4 }}>
+          粘贴代码片段或上传文件，结果仅自己可见
+        </div>
+        <Button
+          type="primary"
+          style={{ marginTop: 10 }}
+          onClick={() => patch({ new: "1" })}
+        >
+          立即发起…
+        </Button>
+      </div>
+
+      <Typography.Text strong>我的快速评审历史</Typography.Text>
+      <div style={{ marginTop: 10 }}>
+        <div style={{ border: "1px solid rgba(0,0,0,0.1)", borderRadius: 8, overflow: "hidden" }}>
+          {(data?.items ?? []).length === 0 ? (
+            <Typography.Text type="secondary" style={{ padding: 16, display: "block" }}>
+              还没有快速评审——点击上方按钮发起第一份
+            </Typography.Text>
+          ) : (
+            (data?.items ?? []).map((item) => <TaskRow key={item.task_id} item={item} />)
+          )}
+        </div>
+      </div>
+
+      <QuickReviewDrawer
+        open={open}
+        onClose={() => patch({ new: undefined })}
+        onSubmitted={(taskId) => navigate(`/reviews/${taskId}/execution`)}
+      />
+    </div>
+  );
+}
+
+function QuickReviewDrawer({
+  open,
+  onClose,
+  onSubmitted,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSubmitted: (taskId: string) => void;
+}) {
+  const [snippet, setSnippet] = useState("");
+  const [uploadIds, setUploadIds] = useState<string[]>([]);
+  const [files, setFiles] = useState<{ uid: string; name: string }[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit() {
+    if (submitting) return;
+    const sources = [snippet.trim(), uploadIds.length > 0];
+    if (sources.filter(Boolean).length !== 1) {
+      setError("粘贴代码片段或上传文件（二选一）");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const payload: Record<string, unknown> = {};
+      if (snippet.trim()) payload.snippet = snippet;
+      if (uploadIds.length > 0) payload.upload_ids = uploadIds;
+      const task = await apiPost<{ task_id: string }>("/api/quick-reviews", payload);
+      onSubmitted(task.task_id);
+    } catch (exc) {
+      const detail = (exc as { detail?: string })?.detail;
+      setError(typeof detail === "string" && detail ? detail : "提交失败，请稍后重试");
+      setSubmitting(false);
+    }
+  }
+
+  async function upload(options: { file: unknown; onSuccess?: (result?: unknown) => void }) {
+    const formData = new FormData();
+    formData.append("file", options.file as File);
+    const ref = await apiPost<{ upload_id: string; filename: string }>("/api/uploads", formData);
+    setUploadIds((current) => [...current, ref.upload_id]);
+    setFiles((current) => [...current, { uid: ref.upload_id, name: ref.filename }]);
+    options.onSuccess?.(ref);
+  }
+
+  return (
+    <Drawer
+      title="快速评审"
+      open={open}
+      onClose={onClose}
+      width={520}
+      destroyOnHidden
+    >
+      <Input.TextArea
+        placeholder="粘贴代码片段…"
+        rows={10}
+        value={snippet}
+        onChange={(event) => setSnippet(event.target.value)}
+      />
+      <Upload
+        customRequest={(options) => {
+          void upload({
+            file: options.file,
+            onSuccess: (result) => options.onSuccess?.(result),
+          });
+        }}
+        fileList={files as never}
+        onRemove={(file) => {
+          setFiles((current) => current.filter((item) => item.uid !== file.uid));
+          setUploadIds((current) => current.filter((id) => id !== file.uid));
+        }}
+        style={{ marginTop: 12 }}
+      >
+        <Button>上传文件</Button>
+      </Upload>
+      {error && (
+        <Typography.Text type="danger" style={{ display: "block", marginTop: 10 }}>
+          {error}
+        </Typography.Text>
+      )}
+      <Button
+        type="primary"
+        block
+        style={{ marginTop: 16 }}
+        loading={submitting}
+        onClick={() => void submit()}
+      >
+        提交评审
+      </Button>
+    </Drawer>
+  );
+}
