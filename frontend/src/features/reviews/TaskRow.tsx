@@ -37,7 +37,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
       border: resolved === "dark" ? "#34406B" : "#C4D0F2",
     },
     已失败: verdictColor("red", resolved),
-    已取消: { color: antdToken.colorTextSecondary, background: antdToken.colorBgTextDisabled ?? "transparent", border: antdToken.colorBorder },
+    已取消: { color: antdToken.colorTextSecondary, background: "transparent", border: antdToken.colorBorder },
   };
 
   const title = item.is_quick
