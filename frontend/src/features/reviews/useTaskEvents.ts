@@ -61,7 +61,7 @@ export function useTaskEvents(taskId: string): TaskEventState {
               const payload = JSON.parse(message.data) as Record<string, unknown>;
               const record: StreamMessage = {
                 seq: Number(message.id),
-                event: message.event,
+                event: message.event ?? "",
                 payload,
               };
               setEvents((current) => [...current, record]);
