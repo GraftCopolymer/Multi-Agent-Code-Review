@@ -1,11 +1,11 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, Route, type RouteObject } from "react-router-dom";
 import { RequireAuth } from "./auth";
 
 function Placeholder({ label }: { label: string }) {
   return <div style={{ padding: 24 }}>{label}</div>;
 }
 
-export function buildRoutes(): React.ReactNode[] {
+export function buildRoutes(): RouteObject[] {
   return [
     <Route
       key="shell"
