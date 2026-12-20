@@ -179,6 +179,35 @@ async def test_submitted_task_moves_from_queued_to_terminal(
         assert report.headers["content-type"].startswith("text/markdown")
 
 
+async def test_agent_finished_events_persisted(
+    tmp_path: Path, sessionmaker: Any, settings: Settings
+) -> None:
+    app = create_app(
+        settings,
+        sessionmaker=sessionmaker,
+        mail=FakeMail(),
+        review_engine=ReviewEngine(ScriptedModel(), prompts=_library(tmp_path)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        headers = await _make_user(client, "dev@example.com")
+        submitted = await client.post(
+            "/api/quick-reviews", json={"snippet": "VALUE = 1\n"}, headers=headers
+        )
+        assert submitted.status_code == 200
+        task_id = uuid.UUID(submitted.json()["task_id"])
+
+        assert await app.state.review_worker.run_once() is True
+
+        events = await app.state.events.since(task_id, 0)
+        finished = [event for event in events if event.event == "agent_finished"]
+        assert len(finished) == 4
+        payload = finished[0].payload
+        assert set(payload) == {"agent", "findings_count", "status"}
+        assert payload["status"] == "completed"
+
+
 async def test_cancelled_task_cannot_be_overwritten_by_late_result(
     tmp_path: Path, sessionmaker: Any, settings: Settings
 ) -> None:

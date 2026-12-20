@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from typing import Literal
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from code_review.review.contracts import (
     AgentBatchResult,
     Conclusion,
     Coverage,
+    AgentRole,
     FileSnapshotMeta,
     FinalFinding,
     RawFinding,
@@ -40,6 +42,7 @@ class ReviewEngine:
         *,
         rules: tuple[UUID, int, RuleStore] | None = None,
         reload: ReloadSession | None = None,
+        on_agent_done: Callable[[AgentRole, int, str], Awaitable[None]] | None = None,
     ) -> ReviewResult:
         if config.context_level == "repository" and snapshot.repository is None:
             raise ValueError("repository 上下文等级需要仓库检出")
@@ -78,6 +81,7 @@ class ReviewEngine:
             repository=snapshot.repository,
             rules_tools=rules_tools,
             reload_session=reload,
+            on_agent_done=on_agent_done,
         )
         final_snapshot = snapshot
         final_context = context

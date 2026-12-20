@@ -1,5 +1,6 @@
 """评审进度事件：worker 顺序写入，SSE 按 id 增量读取。"""
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from datetime import datetime
@@ -32,15 +33,18 @@ class EventStore:
     ) -> None:
         self._sessionmaker = sessionmaker
         self._clock = clock
+        # SQLite 单写者：并发追加（如逐 Agent 完成回调）在单连接上事务交错会静默丢行
+        self._append_lock = asyncio.Lock()
 
     async def append(self, task_id: uuid.UUID, event: str, payload: dict[str, Any]) -> None:
-        async with self._sessionmaker() as session:
-            session.add(
-                ReviewEventRecord(
-                    task_id=task_id, event=event, payload=payload, created_at=self._clock()
+        async with self._append_lock:
+            async with self._sessionmaker() as session:
+                session.add(
+                    ReviewEventRecord(
+                        task_id=task_id, event=event, payload=payload, created_at=self._clock()
+                    )
                 )
-            )
-            await session.commit()
+                await session.commit()
 
     async def since(self, task_id: uuid.UUID, last_seq: int) -> list[ReviewEventRecord]:
         async with self._sessionmaker() as session:

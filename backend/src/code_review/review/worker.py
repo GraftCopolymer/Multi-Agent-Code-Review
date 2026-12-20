@@ -144,7 +144,20 @@ class ReviewWorker:
                 and self._rules_store is not None
             ):
                 rules = (task.project_id, config.rules_active_version, self._rules_store)
-            result = await engine.review(snapshot, config, rules=rules, reload=session)
+            async def on_agent_done(role: Any, findings_count: int, status: str) -> None:
+                await self._events.append(
+                    task_id,
+                    "agent_finished",
+                    {
+                        "agent": role.value if hasattr(role, "value") else str(role),
+                        "findings_count": findings_count,
+                        "status": status,
+                    },
+                )
+
+            result = await engine.review(
+                snapshot, config, rules=rules, reload=session, on_agent_done=on_agent_done
+            )
             final_state = result.state
             await self._events.append(
                 task_id,

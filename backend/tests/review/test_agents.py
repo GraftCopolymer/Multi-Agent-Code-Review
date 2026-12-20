@@ -121,6 +121,30 @@ async def test_enabled_agents_run_independently(tmp_path: Path) -> None:
     assert batch.usage.output_tokens == 28
 
 
+async def test_on_agent_done_reports_each_agent(tmp_path: Path) -> None:
+    library = _library(tmp_path)
+    responses = {
+        role.value: _payload(_finding(role.value, line=index + 2))
+        for index, role in enumerate(AGENT_ORDER)
+    }
+    calls: list[tuple[AgentRole, int, str]] = []
+
+    async def on_agent_done(role: AgentRole, count: int, status: str) -> None:
+        calls.append((role, count, status))
+
+    batch = await run_agents(
+        _context(),
+        ReviewConfig(model="test-model", context_level="files"),
+        ScriptedModel(responses, barrier=4),
+        prompts=library,
+        on_agent_done=on_agent_done,
+    )
+
+    assert batch.failed == ()
+    assert sorted((c[0] for c in calls)) == sorted(AGENT_ORDER)
+    assert all(c[1] >= 1 and c[2] == "completed" for c in calls)
+
+
 async def test_invalid_location_and_severity_are_rejected(tmp_path: Path) -> None:
     library = _library(tmp_path)
     payload = _payload(

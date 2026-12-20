@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -307,6 +307,10 @@ class ReviewAgent(BaseAgent):
     def agent_name(self) -> str:
         return self._role.value
 
+    @property
+    def role_of_output(self) -> AgentRole:
+        return self._role
+
     def wrap_up_instruction(self) -> str:
         return (
             "查证轮数已用尽。请基于已获得的证据立即输出最终 JSON 意见（遵循输出格式），"
@@ -510,6 +514,7 @@ async def run_agents(
     repository: RepositoryCheckout | None = None,
     rules_tools: Sequence[Tool] = (),
     reload_session: ReloadSession | None = None,
+    on_agent_done: Callable[[AgentRole, int, str], Awaitable[None]] | None = None,
 ) -> AgentBatchResult:
     library = prompts if prompts is not None else PromptLibrary()
     roles = [role for role in AGENT_ORDER if role in config.enabled_agents]
@@ -533,11 +538,13 @@ async def run_agents(
             )
         )
     if reload_session is None:
-        outcomes = await asyncio.gather(*(agent.run() for agent in agents))
+        outcomes = await asyncio.gather(*(_drive(agent, None, on_agent_done) for agent in agents))
     else:
         reload_session.bind(agents)
         try:
-            outcomes = await asyncio.gather(*(_drive(agent, reload_session) for agent in agents))
+            outcomes = await asyncio.gather(
+                *(_drive(agent, reload_session, on_agent_done) for agent in agents)
+            )
         finally:
             await reload_session.finish()
     raw_findings: list[RawFinding] = []
@@ -569,10 +576,19 @@ async def run_agents(
     )
 
 
-async def _drive(agent: ReviewAgent, session: ReloadSession) -> AgentRun:
+async def _drive(
+    agent: ReviewAgent,
+    session: ReloadSession | None,
+    on_agent_done: Callable[[AgentRole, int, str], Awaitable[None]] | None,
+) -> AgentRun:
     """驱动单个 Agent：产出提交与退出都经过热更新屏障，作废则重跑。"""
     while True:
         outcome = await agent.run()
+        if on_agent_done is not None:
+            status = "completed" if outcome.failure is None else "failed"
+            await on_agent_done(agent.role_of_output, len(outcome.findings), status)
+        if session is None:
+            return outcome
         if not await session.submit(agent.agent_name, outcome):
             session.void(agent.agent_name, outcome)
             continue
