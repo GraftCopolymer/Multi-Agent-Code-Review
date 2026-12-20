@@ -18,6 +18,7 @@ from code_review.review.aggregates import AggregateStore, ProgressInfo
 from code_review.review.contracts import (
     AgentRole,
     Conclusion,
+    Severity,
     Coverage,
     FinalFinding,
     FindingLocation,
@@ -54,7 +55,7 @@ def _result(verdict: str) -> ReviewResult:
         location=FindingLocation(path="input.txt", start_line=1, end_line=1),
         kind="demo",
         description="d",
-        severity="medium",
+        severity=Severity.MEDIUM,
         suggestion="s",
         confidence=0.7,
         source_ids=("security-1",),
@@ -69,7 +70,7 @@ def _result(verdict: str) -> ReviewResult:
             succeeded=(AgentRole.SECURITY,),
             failed=(),
         ),
-        conclusion=Conclusion(verdict=verdict, rationale="r"),
+        conclusion=Conclusion(verdict=verdict, rationale="r"),  # type: ignore[arg-type]
         final_findings=(finding,),
     )
 
@@ -201,7 +202,11 @@ async def test_project_and_keyword_filters(env: Any) -> None:
         USER, days=7, status=None, verdict=None, project_id=PROJECT_ID,
         keyword=None, limit=50, offset=0, now=NOW,
     )
-    assert [item.target_object_key for item in scoped.items] == ["pr-refund", "snippet-idem", "old-upload"]
+    assert [item.target_object_key for item in scoped.items] == [
+        "pr-refund",
+        "snippet-idem",
+        "old-upload",
+    ]
 
     matched = await store.list_user_tasks(
         USER, days=7, status=None, verdict=None, project_id=None,

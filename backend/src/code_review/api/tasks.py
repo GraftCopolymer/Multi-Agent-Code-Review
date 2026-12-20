@@ -13,6 +13,8 @@ from code_review.review.aggregates import AggregateStore
 _Range = Literal["1d", "3d", "7d", "all"]
 _Status = Literal["completed", "unfinished"]
 _Verdict = Literal["green", "yellow", "red"]
+_OptStatus = Literal["completed", "unfinished"] | None
+_OptVerdict = Literal["green", "yellow", "red"] | None
 _RANGE_DAYS = {"1d": 1, "3d": 3, "7d": 7}
 
 
@@ -26,8 +28,8 @@ def build_tasks_router(
     async def list_tasks(
         user: Annotated[User, Depends(current_user)],
         range: Annotated[_Range, Query()] = "7d",
-        status: Annotated[_Status, Query()] = None,
-        verdict: Annotated[_Verdict, Query()] = None,
+        status: Annotated[_OptStatus, Query()] = None,
+        verdict: Annotated[_OptVerdict, Query()] = None,
         project_id: UUID | None = None,
         q: Annotated[str | None, Query(max_length=200)] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
