@@ -67,7 +67,7 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
   }
 
   async function upload(
-    options: { file: unknown; onSuccess?: () => void },
+    options: { file: unknown; onSuccess?: (() => void) | undefined },
   ): Promise<void> {
     const formData = new FormData();
     formData.append("file", options.file as File);
@@ -110,7 +110,12 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
         )}
         {source === "files" && (
           <Upload
-            customRequest={(options) => void upload(options)}
+            customRequest={(options) => {
+              void upload({
+                file: options.file,
+                onSuccess: () => options.onSuccess?.(),
+              });
+            }}
             fileList={files}
             onRemove={(file) => {
               setFiles((current) => current.filter((item) => item.uid !== file.uid));
