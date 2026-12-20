@@ -1,0 +1,216 @@
+import {
+  FileDoneOutlined,
+  HomeOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  ProjectOutlined,
+  ThunderboltOutlined,
+  UserOutlined,
+} from "@ant-design/icons";
+import { useQuery } from "@tanstack/react-query";
+import { Avatar, Button, Dropdown, Layout, Menu, Space, theme as antdTheme } from "antd";
+import { useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { apiPost, setToken } from "../api/client";
+import { useTheme } from "../theme/context";
+
+const MENU_ITEMS = [
+  { key: "/home", icon: <HomeOutlined />, label: "主页" },
+  { key: "/projects", icon: <ProjectOutlined />, label: "项目" },
+  { key: "/tasks", icon: <FileDoneOutlined />, label: "评审任务" },
+  { key: "/quick-reviews", icon: <ThunderboltOutlined />, label: "快速评审" },
+];
+
+const CRUMB_LABELS: Record<string, string> = {
+  projects: "项目",
+  tasks: "评审任务",
+  "quick-reviews": "快速评审",
+  settings: "设置",
+  new: "发起评审",
+};
+
+interface Me {
+  id: string;
+  email: string;
+  username: string;
+}
+
+export function AppShell({ children }: { children?: React.ReactNode }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { theme, setTheme } = useTheme();
+  const { token: antdToken } = antdTheme.useToken();
+  const [collapsed, setCollapsed] = useState(
+    localStorage.getItem("review.sidebar") === "collapsed",
+  );
+
+  const { data: me } = useQuery({
+    queryKey: ["me"],
+    queryFn: async () => {
+      const { apiGet } = await import("../api/client");
+      return apiGet<Me>("/api/auth/me");
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  function toggleCollapsed() {
+    const next = collapsed ? "expanded" : "collapsed";
+    localStorage.setItem("review.sidebar", next);
+    setCollapsed(!collapsed);
+  }
+
+  async function logout() {
+    try {
+      await apiPost("/api/auth/logout");
+    } catch {
+      // 令牌已在本地清除，登出接口失败不阻断
+    }
+    setToken(null);
+    navigate("/login");
+  }
+
+  const segments = location.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => CRUMB_LABELS[segment] ?? decodeURIComponent(segment));
+  const crumbs =
+    location.pathname === "/home" || location.pathname === "/"
+      ? ["主页"]
+      : ["主页", ...segments];
+
+  return (
+    <Layout style={{ minHeight: "100vh", background: antdToken.colorBgLayout }}>
+      <Layout.Sider
+        collapsible
+        collapsed={collapsed}
+        trigger={null}
+        theme="light"
+        width={168}
+        style={{ borderRight: `1px solid ${antdToken.colorBorderSecondary}` }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: collapsed ? "center" : "space-between",
+            padding: "10px 12px",
+            fontWeight: 650,
+            fontSize: 14,
+          }}
+        >
+          {!collapsed && <span>评审台</span>}
+          <Button
+            type="text"
+            size="small"
+            aria-label="折叠侧边栏"
+            icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+            onClick={toggleCollapsed}
+          />
+        </div>
+        <Menu
+          mode="inline"
+          inlineCollapsed={collapsed}
+          selectedKeys={[location.pathname]}
+          items={MENU_ITEMS.map((item) => ({
+            key: item.key,
+            icon: item.icon,
+            label: (
+              <NavLink to={item.key} className={({ isActive }) => (isActive ? "active" : "")}>
+                {item.label}
+              </NavLink>
+            ),
+            onClick: () => navigate(item.key),
+          }))}
+          style={{ borderInlineEnd: "none", background: "transparent" }}
+        />
+        <div
+          style={{
+            marginTop: "auto",
+            padding: "10px 12px",
+            borderTop: `1px solid ${antdToken.colorBorderSecondary}`,
+          }}
+        >
+          <Space>
+            <Avatar size="small" icon={<UserOutlined />} />
+            {me?.username}
+          </Space>
+        </div>
+      </Layout.Sider>
+      <Layout>
+        <Layout.Header
+          style={{
+            background: antdToken.colorBgContainer,
+            borderBottom: `1px solid ${antdToken.colorBorderSecondary}`,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "0 20px",
+            height: 44,
+            lineHeight: "44px",
+          }}
+        >
+          {crumbs.map((crumb, index) => (
+            <span
+              key={`${crumb}-${index}`}
+              style={{
+                color: index === crumbs.length - 1 ? antdToken.colorText : antdToken.colorTextSecondary,
+                fontWeight: index === crumbs.length - 1 ? 600 : 400,
+              }}
+            >
+              {index > 0 && (
+                <span style={{ margin: "0 6px", color: antdToken.colorTextSecondary }}>/</span>
+              )}
+              {crumb}
+            </span>
+          ))}
+          <span style={{ marginLeft: "auto" }} />
+          <Space>
+            <ThemeSwitcher theme={theme} setTheme={setTheme} />
+            <Dropdown
+              trigger={["click"]}
+              menu={{ items: [{ key: "logout", label: "登出", onClick: () => void logout() }] }}
+            >
+              <span style={{ cursor: "pointer" }}>
+                <Avatar size="small" icon={<UserOutlined />} /> {me?.username}
+              </span>
+            </Dropdown>
+          </Space>
+        </Layout.Header>
+        <Layout.Content style={{ padding: "16px 20px" }}>
+          <Outlet />
+          {children}
+        </Layout.Content>
+      </Layout>
+    </Layout>
+  );
+}
+
+function ThemeSwitcher({
+  theme,
+  setTheme,
+}: {
+  theme: string;
+  setTheme: (t: "light" | "dark" | "system") => void;
+}) {
+  return (
+    <Space size={4}>
+      {(
+        [
+          ["light", "浅色"],
+          ["dark", "深色"],
+          ["system", "跟随系统"],
+        ] as const
+      ).map(([value, label]) => (
+        <Button
+          key={value}
+          size="small"
+          type={theme === value ? "primary" : "text"}
+          onClick={() => setTheme(value)}
+        >
+          {label}
+        </Button>
+      ))}
+    </Space>
+  );
+}

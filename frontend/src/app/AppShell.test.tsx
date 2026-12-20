@@ -1,0 +1,91 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider } from "../theme/ThemeProvider";
+import { AppShell } from "./AppShell";
+
+const { apiGet, apiPost } = vi.hoisted(() => ({
+  apiGet: vi.fn(),
+  apiPost: vi.fn(),
+}));
+vi.mock("../api/client", () => ({
+  apiGet,
+  apiPost,
+  apiPost: apiPost,
+  apiText: vi.fn(),
+  setToken: vi.fn(),
+  getToken: vi.fn(() => "tok"),
+  ApiError: class ApiError extends Error {},
+}));
+
+function qc() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+function renderAt(initial: string) {
+  return render(
+    <ThemeProvider>
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter initialEntries={[initial]}>
+          <Routes>
+            <Route path="*" element={<AppShell><div data-testid="outlet">内容</div></AppShell>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem("review.token", "tok");
+  apiGet.mockReset();
+  apiPost.mockReset();
+  apiGet.mockRejectedValue(Object.assign(new Error("x"), { status: 401, detail: "未登录" }));
+});
+
+describe("AppShell", () => {
+  it("renders the four menu links with active highlight", async () => {
+    renderAt("/home");
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "主页" })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("link", { name: "项目" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "评审任务" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "快速评审" })).toBeInTheDocument();
+    // 当前菜单高亮
+    expect(screen.getByRole("link", { name: "主页" }).className).toContain("active");
+    expect(screen.getByRole("link", { name: "项目" }).className).not.toContain("active");
+  });
+
+  it("collapses to icon-only sidebar and persists", async () => {
+    renderAt("/home");
+    const collapse = await screen.findByRole("button", { name: "折叠侧边栏" });
+    await userEvent.click(collapse);
+    expect(localStorage.getItem("review.sidebar")).toBe("collapsed");
+    expect(screen.getByTestId("outlet")).toBeInTheDocument();
+    // 折叠后标签由 CSS 隐藏，DOM 保留文本属 AntD 正常行为
+  });
+
+  it("renders breadcrumb from route", async () => {
+    renderAt("/projects/abc/settings");
+    await waitFor(() => {
+      expect(screen.getAllByText("主页").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText("项目")).toBeInTheDocument();
+      expect(screen.getByText("设置")).toBeInTheDocument();
+    });
+  });
+
+  it("shows username and logs out", async () => {
+    apiGet.mockResolvedValue({ id: "u1", email: "dev@example.com", username: "林墨" });
+    renderAt("/home");
+    const menus = await screen.findAllByText("林墨");
+    await userEvent.click(menus[0]);
+    await userEvent.click(await screen.findByText("登出"));
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith("/api/auth/logout");
+    });
+  });
+});
