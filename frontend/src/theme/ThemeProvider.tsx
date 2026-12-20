@@ -63,6 +63,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return (
     <ThemeContext.Provider value={value}>
       <ConfigProvider
+        button={{ autoInsertSpace: false }}
         theme={{
           algorithm:
             resolved === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
