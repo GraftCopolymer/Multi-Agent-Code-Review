@@ -62,7 +62,8 @@ export function ExecutionPage() {
       <Space direction="vertical" style={{ width: "100%" }} size={16}>
         <div style={{ display: "flex", gap: 10 }}>
           {STAGES.map((stage, index) => {
-            const reached = index <= (stageIndex === -1 ? 0 : stageIndex) || (reportReady && true);
+            const current = stageIndex === -1 ? 0 : stageIndex;
+            const reached = index <= current || reportReady;
             return (
               <div
                 key={stage.key}
@@ -70,8 +71,8 @@ export function ExecutionPage() {
                   flex: 1,
                   padding: "8px 12px",
                   borderRadius: 6,
-                  border: `1px solid ${index <= (stageIndex === -1 ? 0 : stageIndex) ? "#2C4FC4" : "rgba(0,0,0,0.1)"}`,
-                  fontWeight: index === (stageIndex === -1 ? 0 : stageIndex) ? 650 : 400,
+                  border: `1px solid ${reached ? "#2C4FC4" : "rgba(0,0,0,0.1)"}`,
+                  fontWeight: index === current ? 650 : 400,
                 }}
               >
                 {stage.label}
