@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -115,6 +115,15 @@ describe("ProjectPage", () => {
     expect(screen.getByText("设置")).toBeInTheDocument();
     // 任务历史内容
     expect(await screen.findByText("片段 def refund(order): …")).toBeInTheDocument();
+  });
+
+  it("requests the task history page named by the URL", async () => {
+    renderAt("/projects/p1/tasks?limit=10&offset=20");
+    await screen.findByText("片段 def refund(order): …");
+
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith("/api/projects/p1/reviews", { limit: 10, offset: 20 });
+    });
   });
 
   it("shows 404 fallback when the project is not found", async () => {

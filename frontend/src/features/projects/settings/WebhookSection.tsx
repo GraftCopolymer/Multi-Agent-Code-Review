@@ -15,7 +15,7 @@ interface Delivery {
 }
 
 /** Webhook：启用状态、secret 生成（明文一次）、停用与投递记录。 */
-export function WebhookSection({ projectId }: { projectId: string }) {
+export function WebhookSection({ projectId, readOnly = false }: { projectId: string; readOnly?: boolean }) {
   const queryClient = useQueryClient();
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,12 +59,13 @@ export function WebhookSection({ projectId }: { projectId: string }) {
           )}
         </Typography.Text>
         <div style={{ marginTop: 8 }}>
-          <Button onClick={() => void rotate()}>生成 / 重置 Secret</Button>
-          {info.data?.enabled && (
+          {!readOnly && <Button onClick={() => void rotate()}>生成 / 重置 Secret</Button>}
+          {!readOnly && info.data?.enabled && (
             <Button danger style={{ marginLeft: 10 }} onClick={() => void disable()}>
               停用
             </Button>
           )}
+          {readOnly && <Typography.Text type="secondary">只读访问</Typography.Text>}
         </div>
         {secret && (
           <Card size="small" style={{ marginTop: 10, background: "#FFFBE6" }}>

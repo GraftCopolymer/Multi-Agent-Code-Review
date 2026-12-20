@@ -1,9 +1,9 @@
-import { Button, Card, Space, Spin, Typography } from "antd";
+import { Button, Card, Collapse, Space, Spin, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { apiGet, ApiError, apiText } from "../../api/client";
-import type { ReviewResult } from "../../api/types";
+import type { ReviewResult, TaskOut } from "../../api/types";
 import { verdictStyles } from "../../theme/tokens";
 import { useTheme } from "../../theme/context";
 import { CodePanel } from "./CodePanel";
@@ -30,7 +30,13 @@ export function ResultPage() {
   const { resolved } = useTheme();
   const [diffOpen, setDiffOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [selectedLine, setSelectedLine] = useState<number | null>(null);
 
+  const taskQuery = useQuery({
+    queryKey: ["review-task", id],
+    queryFn: () => apiGet<TaskOut>(`/api/reviews/${id}`),
+    retry: false,
+  });
   const resultQuery = useQuery({
     queryKey: ["result", id],
     queryFn: () => apiGet<ReviewResult>(`/api/reviews/${id}/result`),
@@ -98,6 +104,9 @@ export function ResultPage() {
           </Typography.Title>
           <Space wrap style={{ color: "rgba(0,0,0,0.45)", fontSize: 12.5 }}>
             <span>{result.version}</span>
+            {taskQuery.data?.trigger && <span>触发：{taskQuery.data.trigger}</span>}
+            {taskQuery.data?.source && <span>来源：{taskQuery.data.source}</span>}
+            {taskQuery.data?.target_object_key && <span>{taskQuery.data.target_object_key}</span>}
             <span>
               覆盖 {result.coverage.succeeded.length} / {result.coverage.attempted.length} Agent
             </span>
@@ -149,7 +158,16 @@ export function ResultPage() {
                   >
                     {SEVERITY_LABELS[finding.severity]}
                   </span>
-                  <Typography.Text strong>{finding.description}</Typography.Text>
+                  <Button
+                    type="link"
+                    style={{ height: "auto", padding: 0, fontWeight: 600, whiteSpace: "normal" }}
+                    onClick={() => {
+                      setSelectedFile(finding.location.path);
+                      setSelectedLine(finding.location.start_line);
+                    }}
+                  >
+                    {finding.description}
+                  </Button>
                   <Typography.Text code>
                     {finding.location.path}:{finding.location.start_line}
                   </Typography.Text>
@@ -196,6 +214,34 @@ export function ResultPage() {
                 仲裁失败 {result.arbitration_failures.length} 条
               </div>
             )}
+            <Collapse
+              size="small"
+              items={[
+                {
+                  key: "raw",
+                  label: `原始意见（${result.raw_findings.length}）`,
+                  children: result.raw_findings.map((finding) => (
+                    <div key={finding.id} style={{ marginBottom: 8 }}>
+                      <Typography.Text strong>{AGENT_LABELS[finding.agent] ?? finding.agent}</Typography.Text>
+                      <Typography.Text code style={{ marginLeft: 8 }}>
+                        {finding.location.path}:{finding.location.start_line}
+                      </Typography.Text>
+                      <div>{finding.description}</div>
+                    </div>
+                  )),
+                },
+                {
+                  key: "superseded",
+                  label: `已作废意见（${result.superseded_findings.length}）`,
+                  children: result.superseded_findings.map((finding) => (
+                    <div key={finding.id} style={{ marginBottom: 8 }}>
+                      <Typography.Text>{AGENT_LABELS[finding.agent] ?? finding.agent}</Typography.Text>
+                      <div>{finding.description}</div>
+                    </div>
+                  )),
+                },
+              ]}
+            />
           </Card>
           <Card title="代码定位">
             <CodePanel
@@ -203,6 +249,7 @@ export function ResultPage() {
               snapshots={result.file_snapshots}
               onFileSelected={setSelectedFile}
               selected={selectedFile}
+              selectedLine={selectedLine}
             />
           </Card>
         </div>

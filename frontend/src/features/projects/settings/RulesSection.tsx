@@ -35,14 +35,12 @@ export function RulesSection({
       if (payload.file) {
         const formData = new FormData();
         formData.append("file", payload.file);
-        const res = await fetch(`/api/projects/${projectId}/rules`, {
-          method: "PUT",
-          body: formData,
-        });
-        if (!res.ok) throw new Error("上传失败");
+        await apiPut(`/api/projects/${projectId}/rules`, formData);
         return;
       }
-      await apiPut(`/api/projects/${projectId}/rules`, { text: payload.text });
+      const formData = new FormData();
+      formData.append("text", payload.text ?? "");
+      await apiPut(`/api/projects/${projectId}/rules`, formData);
     },
     onSuccess: () => {
       setPasteText("");

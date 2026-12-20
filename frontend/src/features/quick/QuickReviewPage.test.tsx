@@ -89,6 +89,16 @@ describe("QuickReviewPage", () => {
     expect(screen.getByText("查看报告")).toBeInTheDocument();
   });
 
+  it("requests and updates paginated quick review history from the URL", async () => {
+    apiGet.mockResolvedValue({ items: history, total: 70 });
+    renderAt("/quick-reviews?limit=10&offset=20");
+
+    await screen.findByText("我的快速评审历史");
+    expect(apiGet).toHaveBeenCalledWith("/api/quick-reviews", { limit: 10, offset: 20 });
+    await userEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 4 / 7 页 · 共 70 条")).toBeInTheDocument();
+  });
+
   it("blocks double submission with loading state", async () => {
     let resolveSubmission: (value: { task_id: string }) => void = () => {};
     apiPost.mockImplementation(

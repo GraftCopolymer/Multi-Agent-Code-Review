@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -167,6 +168,16 @@ describe("ResultPage", () => {
     // 元信息
     expect(screen.getByText(/8ead2a052a44/)).toBeInTheDocument();
     expect(screen.getByText(/12,?408|12408/)).toBeInTheDocument();
+  });
+
+  it("opens the finding location in the code panel", async () => {
+    renderResult();
+    await screen.findByText("重试无上限，失败会阻塞请求线程");
+
+    await userEvent.click(screen.getByRole("button", { name: "重试无上限，失败会阻塞请求线程" }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith("/api/reviews/t-1/files", { path: "src/pay/refund.py" });
+    });
   });
 
   it("renders the evidence rail with arbitration decisions", async () => {

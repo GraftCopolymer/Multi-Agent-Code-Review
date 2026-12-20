@@ -20,11 +20,15 @@ interface ScheduleRun {
 }
 
 /** 定时计划：创建（缺省仓库默认分支）、启停、删除与到期执行记录。 */
-export function SchedulesSection({ projectId }: { projectId: string }) {
+export function SchedulesSection({ projectId, readOnly = false }: { projectId: string; readOnly?: boolean }) {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState<Schedule | null>(null);
   const [cadenceType, setCadenceType] = useState<"daily" | "weekly" | "interval">("daily");
   const [cadenceTime, setCadenceTime] = useState("09:00");
+  const [targetKind, setTargetKind] = useState<"branch" | "pull_request">("branch");
+  const [targetRef, setTargetRef] = useState("");
+  const [timezone, setTimezone] = useState("Asia/Shanghai");
   const [runsFor, setRunsFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,6 +44,14 @@ export function SchedulesSection({ projectId }: { projectId: string }) {
   });
 
   async function createDefault() {
+    if (cadenceType === "interval" && Number(cadenceTime) < 120) {
+      setError("间隔不得少于 120 分钟");
+      return;
+    }
+    if (targetKind === "pull_request" && !targetRef.trim()) {
+      setError("请输入 PR 基准分支");
+      return;
+    }
     try {
       const cadence =
         cadenceType === "interval"
@@ -48,15 +60,30 @@ export function SchedulesSection({ projectId }: { projectId: string }) {
             ? { type: "daily", time: cadenceTime }
             : { type: "weekly", time: cadenceTime, weekday: 0 };
       await apiPost(`/api/projects/${projectId}/review-schedules`, {
+        target: targetRef.trim() ? { kind: targetKind, ref: targetRef.trim() } : undefined,
         cadence,
+        timezone,
         follow_project_config: true,
       });
       void queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
       setCreating(false);
+      setEditingSchedule(null);
     } catch (exc) {
       const detail = (exc as { detail?: string })?.detail;
       setError(typeof detail === "string" && detail ? detail : "创建失败");
     }
+  }
+
+  async function edit(schedule: Schedule) {
+    const payload = {
+      target: { kind: targetKind, ref: targetRef.trim() || schedule.target.ref },
+      cadence: schedule.cadence,
+      timezone,
+      follow_project_config: schedule.follow_project_config,
+    };
+    await apiPatch(`/api/projects/${projectId}/review-schedules/${schedule.id}`, payload);
+    void queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
+    setEditingSchedule(null);
   }
 
   async function toggle(schedule: Schedule) {
@@ -73,18 +100,41 @@ export function SchedulesSection({ projectId }: { projectId: string }) {
 
   return (
     <div style={{ maxWidth: 560 }}>
-      <Button
-        onClick={() => {
-          setError(null);
-          setCreating(true);
-        }}
-      >
-        创建定时计划
-      </Button>
+      {!readOnly && (
+        <Button
+          onClick={() => {
+            setError(null);
+            setCreating(true);
+          }}
+        >
+          创建定时计划
+        </Button>
+      )}
+      {readOnly && <Typography.Text type="secondary">只读访问</Typography.Text>}
       {creating && (
         <Card size="small" style={{ marginTop: 10 }} title="新计划">
           <Space direction="vertical" style={{ width: "100%" }}>
             <Select
+              aria-label="评审目标类型"
+              value={targetKind}
+              onChange={(value: "branch" | "pull_request") => setTargetKind(value)}
+              options={[
+                { value: "branch", label: "分支" },
+                { value: "pull_request", label: "GitHub PR" },
+              ]}
+            />
+            <Input
+              placeholder="目标分支或 PR 基准"
+              value={targetRef}
+              onChange={(event) => setTargetRef(event.target.value)}
+            />
+            <Input
+              placeholder="时区"
+              value={timezone}
+              onChange={(event) => setTimezone(event.target.value)}
+            />
+            <Select
+              aria-label="计划周期"
               value={cadenceType}
               onChange={(value) => setCadenceType(value)}
               options={[
@@ -128,19 +178,50 @@ export function SchedulesSection({ projectId }: { projectId: string }) {
             {" · "}
             {schedule.follow_project_config ? "跟随项目配置" : "独立配置副本"}
           </div>
-          <Space style={{ marginTop: 8 }}>
-            <Button size="small" onClick={() => void toggle(schedule)}>
-              {schedule.enabled ? "停用" : "启用"}
-            </Button>
-            <Button size="small" onClick={() => setRunsFor(schedule.id)}>
-              执行记录
-            </Button>
-            <Button size="small" danger onClick={() => void remove(schedule)}>
-              删除
-            </Button>
-          </Space>
+          {!readOnly && (
+            <Space style={{ marginTop: 8 }}>
+              <Button
+                size="small"
+                onClick={() => {
+                  setTargetKind(schedule.target.kind === "pull_request" ? "pull_request" : "branch");
+                  setTargetRef(schedule.target.ref);
+                  setTimezone(schedule.timezone);
+                  setEditingSchedule(schedule);
+                }}
+              >
+                编辑
+              </Button>
+              <Button size="small" onClick={() => void toggle(schedule)}>
+                {schedule.enabled ? "停用" : "启用"}
+              </Button>
+              <Button size="small" onClick={() => setRunsFor(schedule.id)}>
+                执行记录
+              </Button>
+              <Button size="small" danger onClick={() => void remove(schedule)}>
+                删除
+              </Button>
+            </Space>
+          )}
         </Card>
       ))}
+      {editingSchedule && (
+        <Card size="small" style={{ marginTop: 10 }} title="编辑计划">
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Input
+              placeholder="目标分支或 PR 基准"
+              value={targetRef}
+              onChange={(event) => setTargetRef(event.target.value)}
+            />
+            <Input
+              placeholder="时区"
+              value={timezone}
+              onChange={(event) => setTimezone(event.target.value)}
+            />
+            <Button type="primary" onClick={() => void edit(editingSchedule)}>保存</Button>
+            <Button onClick={() => setEditingSchedule(null)}>取消编辑</Button>
+          </Space>
+        </Card>
+      )}
       {runsFor && (
         <Modal
           title="到期执行记录"

@@ -5,16 +5,21 @@ import { apiGet, apiPost } from "../../api/client";
 import type { TaskOut } from "../../api/types";
 import { TaskRow } from "../reviews/TaskRow";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { TaskListPagination } from "../reviews/TaskFeed";
 
 /** 快速评审菜单：发起入口（抽屉）+ 个人历史，一页完成全流程。 */
 export function QuickReviewPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const open = params.get("new") === "1";
+  const requestedLimit = Number(params.get("limit") ?? 50);
+  const limit = Number.isSafeInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 200) : 50;
+  const requestedOffset = Number(params.get("offset") ?? 0);
+  const offset = Number.isSafeInteger(requestedOffset) && requestedOffset >= 0 ? requestedOffset : 0;
 
   const { data } = useQuery({
-    queryKey: ["quick-reviews"],
-    queryFn: () => apiGet<{ items: TaskOut[]; total: number }>("/api/quick-reviews"),
+    queryKey: ["quick-reviews", limit, offset],
+    queryFn: () => apiGet<{ items: TaskOut[]; total: number }>("/api/quick-reviews", { limit, offset }),
     placeholderData: keepPreviousData,
   });
 
@@ -85,6 +90,12 @@ export function QuickReviewPage() {
             ))
           )}
         </div>
+        <TaskListPagination
+          total={data?.total ?? 0}
+          limit={limit}
+          offset={offset}
+          onPage={(value) => patch({ offset: value > 0 ? String(value) : undefined })}
+        />
       </div>
 
       <QuickReviewDrawer

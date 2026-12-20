@@ -61,6 +61,7 @@ export function GeneralForm({
               )
             }
             style={{ marginLeft: 10 }}
+            disabled={project.role === "member"}
           />
           <Input.TextArea
             rows={2}
@@ -76,9 +77,19 @@ export function GeneralForm({
       ))}
       <Typography.Paragraph>
         使用仓库上下文
-        <Switch checked={useRepo} onChange={setUseRepo} style={{ marginLeft: 10 }} />
+        <Switch
+          checked={useRepo}
+          onChange={setUseRepo}
+          style={{ marginLeft: 10 }}
+          disabled={project.role === "member"}
+        />
       </Typography.Paragraph>
-      <Button type="primary" loading={saving} onClick={() => void save()}>
+      <Button
+        type="primary"
+        loading={saving}
+        onClick={() => void save()}
+        disabled={project.role === "member"}
+      >
         保存配置
       </Button>
       {saved && (

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Space, Typography } from "antd";
-import { useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { apiGet } from "../../../api/client";
 import type { ProjectDetail } from "../../../api/types";
 import { GeneralForm } from "./GeneralForm";
@@ -46,9 +46,9 @@ function SettingsBody({ projectId }: { projectId: string }) {
   return (
     <div>
       <Typography.Paragraph style={{ marginBottom: 10 }}>
-        <Typography.Link href="/home">主页</Typography.Link>
+        <Link to="/home">主页</Link>
         {" / "}
-        <Typography.Link href="/projects">项目</Typography.Link>
+        <Link to="/projects">项目</Link>
         {" / "}
         <Typography.Text strong>{project.name}</Typography.Text>
         {" / 设置"}
@@ -77,8 +77,19 @@ function SectionRouter({ projectId, project }: { projectId: string; project: Pro
   const tail = location.pathname.split("/").pop() ?? "general";
   if (tail === "repository") return <RepositoryForm projectId={projectId} project={project} />;
   if (tail === "rules") return <RulesSection projectId={projectId} readOnly={project.role === "member"} />;
-  if (tail === "members") return <MembersSection projectId={projectId} readOnly={project.role === "member"} />;
-  if (tail === "schedules") return <SchedulesSection projectId={projectId} />;
-  if (tail === "webhooks") return <WebhookSection projectId={projectId} />;
+  if (tail === "members") {
+    return (
+      <MembersSection
+        projectId={projectId}
+        readOnly={project.role === "member"}
+        canManageMembers={project.role === "owner" || project.role === "admin"}
+        canChangeRoles={project.role === "owner" || project.role === "admin"}
+        canInvite={project.role === "owner"}
+        actorRole={project.role}
+      />
+    );
+  }
+  if (tail === "schedules") return <SchedulesSection projectId={projectId} readOnly={project.role === "member"} />;
+  if (tail === "webhooks") return <WebhookSection projectId={projectId} readOnly={project.role === "member"} />;
   return <GeneralForm projectId={projectId} project={project} />;
 }

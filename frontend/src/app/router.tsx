@@ -1,5 +1,6 @@
 import { useParams } from "react-router-dom";
 import { Navigate, type RouteObject } from "react-router-dom";
+import { NotFoundPage, RouterErrorPage } from "./FallbackPages";
 import { AppShell } from "./AppShell";
 import { RequireAuth, SessionProvider } from "./auth";
 import { JoinPage } from "../features/auth/JoinPage";
@@ -36,6 +37,7 @@ export function buildRoutes(): RouteObject[] {
     {
       path: "/",
       element: <AuthenticatedApp />,
+      errorElement: <RouterErrorPage />,
       children: [
         { index: true, element: <Navigate to="/home" replace /> },
         { path: "home", element: <HomePage /> },
@@ -56,5 +58,6 @@ export function buildRoutes(): RouteObject[] {
         { path: "quick-reviews", element: <QuickReviewPage /> },
       ],
     },
+    { path: "*", element: <NotFoundPage /> },
   ];
 }

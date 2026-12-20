@@ -1,9 +1,9 @@
 import { Space, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { Link, NavLink, Outlet, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useParams, useSearchParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
-import type { ProjectDetail, TaskViewItem } from "../../api/types";
-import { TaskRow } from "../reviews/TaskRow";
+import type { Paginated, ProjectDetail, TaskOut } from "../../api/types";
+import { TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
 
 /** 项目页：面包屑 + URL 驱动的任务历史 / 发起评审 / 设置页签。 */
 export function ProjectPage() {
@@ -44,20 +44,32 @@ export function ProjectPage() {
 export function ProjectTasksTab({ projectId }: { projectId?: string } = {}) {
   const params = useParams();
   const id = projectId ?? params.id;
-  const { data } = useQuery({
-    queryKey: ["project-reviews", id],
-    queryFn: () => apiGet<{ items: TaskViewItem[]; total: number }>(`/api/projects/${id ?? ""}/reviews`),
+  const [search, setSearch] = useSearchParams();
+  const requestedLimit = Number(search.get("limit"));
+  const requestedOffset = Number(search.get("offset"));
+  const limit = Number.isSafeInteger(requestedLimit) && requestedLimit >= 1 && requestedLimit <= 200 ? requestedLimit : 50;
+  const offset = Number.isSafeInteger(requestedOffset) && requestedOffset >= 0 ? requestedOffset : 0;
+  const { data, isPending, error } = useQuery({
+    queryKey: ["project-reviews", id, limit, offset],
+    queryFn: () => apiGet<Paginated<TaskOut>>(`/api/projects/${id}/reviews`, { limit, offset }),
     enabled: Boolean(id),
   });
-  const items = data?.items ?? [];
-  if (items.length === 0) {
-    return <Typography.Text type="secondary">还没有评审任务——点击“发起评审”开始</Typography.Text>;
-  }
+  if (error) return <Typography.Text type="danger">{error.message}</Typography.Text>;
+
+  const pagination = (
+    <TaskListPagination total={data?.total ?? 0} limit={limit} offset={offset} onPage={(value) => {
+      const next = new URLSearchParams(search);
+      if (value > 0) next.set("offset", String(value));
+      else next.delete("offset");
+      setSearch(next);
+    }} />
+  );
   return (
-    <div style={{ border: "1px solid rgba(0,0,0,0.1)", borderRadius: 8, overflow: "hidden" }}>
-      {items.map((item) => (
-        <TaskRow key={item.task_id} item={item} />
-      ))}
-    </div>
+    <TaskFeed
+      items={(data?.items ?? []).map((item) => ({ ...item, project_id: id ?? null, project_name: null, is_quick: false, progress: null }))}
+      loading={isPending}
+      emptyHint={<>还没有评审任务。<Link to="../new">发起评审</Link>{offset > 0 && pagination}</>}
+      pagination={pagination}
+    />
   );
 }
