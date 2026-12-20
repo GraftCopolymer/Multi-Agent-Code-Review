@@ -331,6 +331,10 @@ async def test_create_project_assigns_owner_role(
             "name": "演示项目",
             "role": "owner",
             "created_at": listed.json()[0]["created_at"],
+            "repository": None,
+            "rules_version": None,
+            "task_count": 0,
+            "last_verdict": None,
         }
     ]
 

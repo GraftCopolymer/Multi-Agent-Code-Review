@@ -12,7 +12,17 @@ from uuid import UUID
 import httpx
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import JSON, CursorResult, String, UniqueConstraint, Uuid, delete, select, update
+from sqlalchemy import (
+    JSON,
+    CursorResult,
+    String,
+    UniqueConstraint,
+    Uuid,
+    delete,
+    func,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -71,6 +81,10 @@ class Project(BaseModel):
 
 class ProjectSummary(Project):
     role: ProjectRole
+    repository: RepositoryLink | None = None
+    rules_version: int | None = None
+    task_count: int = 0
+    last_verdict: str | None = None
 
 
 class ProjectDetail(ProjectSummary):
@@ -226,6 +240,10 @@ class ProjectService:
         return ProjectRole(record) if record is not None else None
 
     async def list_for_user(self, user_id: UUID) -> list[ProjectSummary]:
+        from code_review.knowledge.store import _ProjectRulesPointer
+        from code_review.persistence.results import ReviewResultRecord
+        from code_review.persistence.tasks import ReviewTaskRecord
+
         async with self._sessionmaker() as session:
             rows = (
                 await session.execute(
@@ -235,12 +253,59 @@ class ProjectService:
                     .order_by(ProjectRecord.created_at.desc())
                 )
             ).all()
+        ids = [project.id for project, _ in rows]
+        pointers = {
+            row[0]: row[1]
+            for row in (
+                await session.execute(
+                    select(_ProjectRulesPointer.project_id, _ProjectRulesPointer.active_version)
+                    .where(_ProjectRulesPointer.project_id.in_(ids))
+                )
+            ).all()
+        } if ids else {}
+        counts: dict[UUID, int] = {}
+        last_verdicts: dict[UUID, str] = {}
+        if ids:
+            for pid, count in (
+                await session.execute(
+                    select(ReviewTaskRecord.project_id, func.count())
+                    .where(ReviewTaskRecord.project_id.in_(ids))
+                    .group_by(ReviewTaskRecord.project_id)
+                )
+            ).all():
+                if pid is not None:
+                    counts[pid] = int(count)
+            verdict_rows = (
+                await session.execute(
+                    select(ReviewTaskRecord.project_id, ReviewResultRecord.payload["conclusion"]["verdict"].as_string())
+                    .join(
+                        ReviewResultRecord,
+                        ReviewResultRecord.task_id == ReviewTaskRecord.id,
+                    )
+                    .where(
+                        ReviewTaskRecord.project_id.in_(ids),
+                        ReviewTaskRecord.state.in_(("completed", "partial")),
+                    )
+                    .order_by(ReviewTaskRecord.ended_at.desc())
+                )
+            ).all()
+            seen: set[UUID] = set()
+            for pid, verdict in verdict_rows:
+                if pid is not None and pid not in seen:
+                    seen.add(pid)
+                    last_verdicts[pid] = verdict
         return [
             ProjectSummary(
                 id=project.id,
                 name=project.name,
                 created_at=project.created_at,
                 role=ProjectRole(role),
+                repository=RepositoryLink.model_validate(project.repository_json)
+                if project.repository_json is not None
+                else None,
+                rules_version=pointers.get(project.id),
+                task_count=counts.get(project.id, 0),
+                last_verdict=last_verdicts.get(project.id),
             )
             for project, role in rows
         ]

@@ -19,16 +19,21 @@ from code_review.projects.service import (
 )
 
 
+class RepositoryOut(BaseModel):
+    owner: str
+    repo: str
+    default_branch: str
+
+
 class ProjectOut(BaseModel):
     id: str
     name: str
     role: str
     created_at: str
-
-class RepositoryOut(BaseModel):
-    owner: str
-    repo: str
-    default_branch: str
+    repository: RepositoryOut | None
+    rules_version: int | None
+    task_count: int
+    last_verdict: str | None
 
 class ProjectDetailOut(BaseModel):
     id: str
@@ -143,6 +148,16 @@ def build_projects_router(
                 name=summary.name,
                 role=summary.role.value,
                 created_at=summary.created_at.isoformat(),
+                repository=RepositoryOut(
+                    owner=summary.repository.owner,
+                    repo=summary.repository.repo,
+                    default_branch=summary.repository.default_branch,
+                )
+                if summary.repository is not None
+                else None,
+                rules_version=summary.rules_version,
+                task_count=summary.task_count,
+                last_verdict=summary.last_verdict,
             )
             for summary in summaries
         ]
