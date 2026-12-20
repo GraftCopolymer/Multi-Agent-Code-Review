@@ -1,6 +1,6 @@
 import { Typography, Tabs } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ProjectDetail, TaskViewItem } from "../../api/types";
 import { TaskRow } from "../reviews/TaskRow";
