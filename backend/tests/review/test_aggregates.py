@@ -18,13 +18,13 @@ from code_review.review.aggregates import AggregateStore, ProgressInfo
 from code_review.review.contracts import (
     AgentRole,
     Conclusion,
-    Severity,
     Coverage,
     FinalFinding,
     FindingLocation,
     ReviewDraft,
     ReviewResult,
     ReviewTarget,
+    Severity,
 )
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
