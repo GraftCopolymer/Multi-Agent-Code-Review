@@ -29,3 +29,5 @@ backend/data/datasets/*
 !backend/data/datasets/.gitkeep
 backend/experiments/runs/
 backend/runtime/
+# Brainstorming companion sessions (visual companion mockups)
+.superpowers/
