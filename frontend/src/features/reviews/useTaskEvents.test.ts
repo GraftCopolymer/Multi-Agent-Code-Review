@@ -29,7 +29,7 @@ describe("useTaskEvents", () => {
       vi.fn(async () =>
         sseStream([
           'id: 1\nevent: running\ndata: {"source":"snippet"}\n\n',
-          'id: 2\nevent: agent_finished\ndata: {"agent":"security","findings_count":1,"status":"completed"}\n\n',
+          'id: 2\nevent: agent_finished\ndata: {"event":"agent_finished","payload":{"agent":"security","findings_count":1,"status":"completed"}}\n\n',
           'id: 3\nevent: completed\ndata: {"conclusion":"yellow","findings":1}\n\n',
         ]),
       ),
@@ -53,7 +53,7 @@ describe("useTaskEvents", () => {
       "fetch",
       vi.fn(async () =>
         sseStream([
-          'id: 1\nevent: agent_finished\ndata: {"agent":"logic_boundary","findings_count":2,"status":"failed"}\n\n',
+          'id: 1\nevent: agent_finished\ndata: {"event":"agent_finished","payload":{"agent":"logic_boundary","findings_count":2,"status":"failed"}}\n\n',
           'id: 2\nevent: failed\ndata: {"reason":"x"}\n\n',
         ]),
       ),
@@ -65,6 +65,23 @@ describe("useTaskEvents", () => {
       expect(result.current.status).toBe("done");
     });
     expect(result.current.agentStatus.logic_boundary).toBe("failed");
+  });
+
+  it("deduplicates events with the same sequence id", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        sseStream([
+          'id: 1\nevent: running\ndata: {"event":"running","payload":{"state":"running"}}\n\n',
+          'id: 1\nevent: running\ndata: {"event":"running","payload":{"state":"running"}}\n\n',
+          'id: 2\nevent: failed\ndata: {"event":"failed","payload":{}}\n\n',
+        ]),
+      ),
+    );
+
+    const { result } = renderHook(() => useTaskEvents("t-4"));
+    await waitFor(() => expect(result.current.status).toBe("done"));
+    expect(result.current.events.map((event) => event.seq)).toEqual([1, 2]);
   });
 
   it("surfaces stream errors with retry", async () => {

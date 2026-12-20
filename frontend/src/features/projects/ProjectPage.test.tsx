@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "../../theme/ThemeProvider";
-import { ProjectPage } from "./ProjectPage";
+import { ProjectPage, ProjectTasksTab } from "./ProjectPage";
 
 const { apiGet } = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock("../../api/client", () => ({
@@ -42,7 +42,11 @@ function renderAt(initial = "/projects/p1") {
       <QueryClientProvider client={qc()}>
         <MemoryRouter initialEntries={[initial]}>
           <Routes>
-            <Route path="/projects/:id/*" element={<ProjectPage />} />
+            <Route path="/projects/:id" element={<ProjectPage />}>
+              <Route path="tasks" element={<ProjectTasksTab />} />
+              <Route path="new" element={<div>发起评审表单</div>} />
+              <Route path="settings/*" element={<div>项目设置</div>} />
+            </Route>
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
@@ -87,6 +91,16 @@ beforeEach(() => {
 });
 
 describe("ProjectPage", () => {
+  it("renders URL-based project tab links", async () => {
+    renderAt("/projects/p1/tasks");
+    await screen.findByText("支付服务");
+
+    expect(screen.getByRole("link", { name: "发起评审" })).toHaveAttribute(
+      "href",
+      "/projects/p1/new",
+    );
+  });
+
   it("renders breadcrumb with project name and three tabs", async () => {
     renderAt("/projects/p1/tasks");
 

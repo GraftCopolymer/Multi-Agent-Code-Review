@@ -30,6 +30,8 @@ export function useTaskEvents(taskId: string): TaskEventState {
   const [agentStatus, setAgentStatus] = useState<Record<string, string>>({});
   const [attempt, setAttempt] = useState(0);
   const attemptRef = useRef(attempt);
+  const seenSeq = useRef(new Set<number>());
+  const activeTask = useRef(taskId);
   attemptRef.current = attempt;
 
   const retry = useCallback(() => {
@@ -37,6 +39,12 @@ export function useTaskEvents(taskId: string): TaskEventState {
   }, []);
 
   useEffect(() => {
+    if (activeTask.current !== taskId) {
+      activeTask.current = taskId;
+      seenSeq.current.clear();
+      setEvents([]);
+      setAgentStatus({});
+    }
     const controller = new AbortController();
     let cancelled = false;
     async function stream() {
@@ -58,10 +66,23 @@ export function useTaskEvents(taskId: string): TaskEventState {
           onEvent(message) {
             if (cancelled) return;
             try {
-              const payload = JSON.parse(message.data) as Record<string, unknown>;
+              const messageData = JSON.parse(message.data) as Record<string, unknown>;
+              const payload =
+                messageData.payload && typeof messageData.payload === "object"
+                  ? (messageData.payload as Record<string, unknown>)
+                  : messageData;
+              const seq = Number(message.id);
+              if (Number.isFinite(seq) && seenSeq.current.has(seq)) {
+                return;
+              }
+              if (Number.isFinite(seq)) {
+                seenSeq.current.add(seq);
+              }
               const record: StreamMessage = {
-                seq: Number(message.id),
-                event: message.event ?? "",
+                seq,
+                event: message.event && message.event !== "message"
+                  ? message.event
+                  : String(messageData.event ?? ""),
                 payload,
               };
               setEvents((current) => [...current, record]);

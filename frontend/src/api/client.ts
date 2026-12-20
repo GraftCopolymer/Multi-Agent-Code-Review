@@ -42,16 +42,26 @@ function buildUrl(path: string, query?: QueryParams): string {
   return encoded ? `${path}?${encoded}` : path;
 }
 
-function buildHeaders(hasBody: boolean): Record<string, string> {
+function buildHeaders(body: BodyInit | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  if (hasBody) {
+  if (body !== undefined && !(typeof FormData !== "undefined" && body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
   return headers;
+}
+
+function serializeBody(body: unknown): BodyInit | undefined {
+  if (body === undefined) {
+    return undefined;
+  }
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    return body;
+  }
+  return JSON.stringify(body);
 }
 
 function handleUnauthorized(): never {
@@ -65,11 +75,11 @@ function handleUnauthorized(): never {
 
 async function request<T>(
   path: string,
-  init: { method: string; body?: string; query?: QueryParams; plain?: boolean },
+  init: { method: string; body?: BodyInit; query?: QueryParams; plain?: boolean },
 ): Promise<T> {
   const response = await fetch(buildUrl(path, init.query), {
     method: init.method,
-    headers: buildHeaders(init.body !== undefined),
+    headers: buildHeaders(init.body),
     body: init.body,
   });
   if (response.status === 401) {
@@ -108,7 +118,7 @@ export async function apiPost<T>(
 ): Promise<T> {
   return request<T>(path, {
     method: "POST",
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: serializeBody(body),
     query,
   });
 }
@@ -120,7 +130,7 @@ export async function apiPut<T>(
 ): Promise<T> {
   return request<T>(path, {
     method: "PUT",
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: serializeBody(body),
     query,
   });
 }
@@ -132,7 +142,7 @@ export async function apiPatch<T>(
 ): Promise<T> {
   return request<T>(path, {
     method: "PATCH",
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: serializeBody(body),
     query,
   });
 }

@@ -44,6 +44,19 @@ describe("api client", () => {
     expect(init.body).toBe(JSON.stringify({ snippet: "A = 1" }));
   });
 
+  it("posts multipart form data without replacing its content type", async () => {
+    const fetchMock = mockFetch(200, { upload_id: "upload-1", filename: "main.py" });
+    const formData = new FormData();
+    formData.append("file", new File(["print('ok')"], "main.py", { type: "text/x-python" }));
+    await apiPost("/api/uploads", formData, { project_id: "p1" });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/uploads?project_id=p1");
+    expect(init.body).toBe(formData);
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer token-1");
+    expect((init.headers as Record<string, string>)?.["Content-Type"]).toBeUndefined();
+  });
+
   it("normalizes backend errors to ApiError with detail", async () => {
     mockFetch(404, { detail: "评审结果尚未生成" });
 
