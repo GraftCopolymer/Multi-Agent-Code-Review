@@ -11,9 +11,9 @@ from code_review.review.agents import run_agents
 from code_review.review.arbitration import arbitrate
 from code_review.review.contracts import (
     AgentBatchResult,
+    AgentRole,
     Conclusion,
     Coverage,
-    AgentRole,
     FileSnapshotMeta,
     FinalFinding,
     RawFinding,

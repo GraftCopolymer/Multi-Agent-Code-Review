@@ -37,14 +37,13 @@ class EventStore:
         self._append_lock = asyncio.Lock()
 
     async def append(self, task_id: uuid.UUID, event: str, payload: dict[str, Any]) -> None:
-        async with self._append_lock:
-            async with self._sessionmaker() as session:
-                session.add(
-                    ReviewEventRecord(
-                        task_id=task_id, event=event, payload=payload, created_at=self._clock()
-                    )
+        async with self._append_lock, self._sessionmaker() as session:
+            session.add(
+                ReviewEventRecord(
+                    task_id=task_id, event=event, payload=payload, created_at=self._clock()
                 )
-                await session.commit()
+            )
+            await session.commit()
 
     async def since(self, task_id: uuid.UUID, last_seq: int) -> list[ReviewEventRecord]:
         async with self._sessionmaker() as session:

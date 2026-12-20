@@ -141,7 +141,7 @@ async def test_on_agent_done_reports_each_agent(tmp_path: Path) -> None:
     )
 
     assert batch.failed == ()
-    assert sorted((c[0] for c in calls)) == sorted(AGENT_ORDER)
+    assert sorted(c[0] for c in calls) == sorted(AGENT_ORDER)
     assert all(c[1] >= 1 and c[2] == "completed" for c in calls)
 
 
