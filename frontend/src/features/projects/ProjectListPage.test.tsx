@@ -83,15 +83,12 @@ describe("ProjectListPage", () => {
   it("filters managed scope and keyword via url", async () => {
     renderList("/projects?scope=managed");
 
-    // managed：owner/admin 角色可见，member 的"网关服务"被过滤
-    await waitFor(() => {
-      expect(screen.queryByText("网关服务")).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("支付服务")).toBeInTheDocument();
+    // 初始加载完成后：managed 过滤掉 member 角色的"网关服务"
+    expect(await screen.findByText("支付服务")).toBeInTheDocument();
+    expect(screen.queryByText("网关服务")).not.toBeInTheDocument();
 
     // 关键字搜索进 URL 并过滤（回车触发 onSearch）
     const search = screen.getByPlaceholderText(/搜索项目名/);
-    console.log("SEARCH-VAL:", search.getAttribute("value"), "| DOM:", document.body.innerHTML.includes("支付服务"));
     await userEvent.type(search, "支付{enter}");
     await waitFor(() => {
       expect(screen.getByText("支付服务")).toBeInTheDocument();
