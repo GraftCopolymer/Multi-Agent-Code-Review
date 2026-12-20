@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { apiGet, type Paginated, type TaskViewItem } from "../../api/client";
+import { apiGet } from "../../api/client";
+import type { Paginated, TaskViewItem } from "../../api/types";
 
 export interface TaskFeedParams {
   days?: number;

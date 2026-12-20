@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
 import { TaskFeed } from "../reviews/TaskFeed";
-import { useTasks } from "../reviews/useTasks";
+import { useTasks, type TaskFeedParams } from "../reviews/useTasks";
 
 const STATUS_OPTIONS = [
   { value: "completed", label: "已完成" },
