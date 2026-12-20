@@ -1,5 +1,6 @@
 import { Navigate, type RouteObject } from "react-router-dom";
 import { RequireAuth } from "./auth";
+import { ProjectPage, ProjectTasksTab } from "../features/projects/ProjectPage";
 
 function Placeholder({ label }: { label: string }) {
   return <div style={{ padding: 24 }}>{label}</div>;
@@ -17,7 +18,16 @@ export function buildRoutes(): RouteObject[] {
       children: [
         { index: true, element: <Navigate to="/home" replace /> },
         { path: "home", element: <Placeholder label="主页（Task 9）" /> },
-        { path: "projects", element: <Placeholder label="项目（Task 10）" /> },
+        {
+          path: "projects/:id",
+          element: <ProjectPage />,
+          children: [
+            { index: true, element: <Navigate to="tasks" replace /> },
+            { path: "tasks", element: <ProjectTasksTab /> },
+            { path: "new", element: <Placeholder label="发起评审（Task 12）" /> },
+            { path: "settings/*", element: <Placeholder label="设置（Task 17–19）" /> },
+          ],
+        },
         { path: "tasks", element: <Placeholder label="评审任务（Task 9）" /> },
         { path: "quick-reviews", element: <Placeholder label="快速评审（Task 16）" /> },
       ],

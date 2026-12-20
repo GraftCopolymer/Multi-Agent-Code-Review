@@ -148,6 +148,17 @@ export interface ProjectOut {
   last_verdict: "green" | "yellow" | "red" | null;
 }
 
+export interface ProjectConfig {
+  enabled_agents: string[];
+  agent_prompts: Record<string, string>;
+  arbitration_prompt: string | null;
+  use_repository_context: boolean;
+}
+
+export interface ProjectDetail extends ProjectOut {
+  config: ProjectConfig;
+}
+
 export interface Me {
   id: string;
   email: string;
