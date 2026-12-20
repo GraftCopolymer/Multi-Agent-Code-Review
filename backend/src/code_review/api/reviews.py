@@ -228,11 +228,13 @@ def build_reviews_router(
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> dict:
-        """个人快速评审历史：按创建时间倒序分页。"""
+        """个人快速评审历史：按创建时间倒序分页，附结论与结果标记。"""
         tasks, total = await service.list_for_user(user, limit=limit, offset=offset)
+        verdicts = await results.verdicts([task.id for task in tasks])
         return {
             "items": [
-                _task_out(task, conclusion=None, has_result=False) for task in tasks
+                _task_out(task, conclusion=verdicts.get(task.id), has_result=task.id in verdicts)
+                for task in tasks
             ],
             "total": total,
         }
