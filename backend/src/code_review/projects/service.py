@@ -277,7 +277,10 @@ class ProjectService:
                     counts[pid] = int(count)
             verdict_rows = (
                 await session.execute(
-                    select(ReviewTaskRecord.project_id, ReviewResultRecord.payload["conclusion"]["verdict"].as_string())
+                    select(
+                        ReviewTaskRecord.project_id,
+                        ReviewResultRecord.payload["conclusion"]["verdict"].as_string(),
+                    )
                     .join(
                         ReviewResultRecord,
                         ReviewResultRecord.task_id == ReviewTaskRecord.id,
