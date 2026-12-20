@@ -56,6 +56,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
     >
       {stamp && (
         <span
+          data-testid="verdict-stamp"
           style={{
             flex: "none",
             width: 74,
@@ -76,10 +77,10 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
           {!item.is_quick && item.project_id && item.project_name && (
             <>
               <Link to={`/projects/${item.project_id}`}>{item.project_name}</Link>
-              {" · "}
+              <span>{" · "}</span>
             </>
           )}
-          {title}
+          <span>{title}</span>
         </div>
         <div style={{ color: antdToken.colorTextSecondary, fontSize: 12, marginTop: 1 }}>
           {item.trigger === "webhook" ? "Webhook" : item.trigger === "scheduled" ? "定时计划" : item.is_quick ? "快速评审" : "手动触发"}
