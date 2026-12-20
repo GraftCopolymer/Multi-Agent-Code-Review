@@ -91,7 +91,7 @@ describe("HomePage", () => {
     await waitFor(() => {
       expect(apiGet).toHaveBeenLastCalledWith(
         "/api/tasks",
-        expect.objectContaining({ days: 3 }),
+        expect.objectContaining({ range: "3d" }),
       );
     });
   });
@@ -131,7 +131,7 @@ describe("HomePage", () => {
     await waitFor(() => {
       expect(apiGet).toHaveBeenLastCalledWith(
         "/api/tasks",
-        expect.objectContaining({ days: 1, status: "unfinished", verdict: "red" }),
+        expect.objectContaining({ range: "1d", status: "unfinished", verdict: "red" }),
       );
     });
     await screen.findByText(/该范围内没有评审任务/);

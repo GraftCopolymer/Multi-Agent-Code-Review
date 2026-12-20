@@ -3,11 +3,11 @@ import { apiGet } from "../../api/client";
 import type { Paginated, TaskViewItem } from "../../api/types";
 
 export interface TaskFeedParams {
-  days?: number;
+  range?: "1d" | "3d" | "7d" | "all";
   status?: "completed" | "unfinished";
   verdict?: "green" | "yellow" | "red";
   project_id?: string;
-  keyword?: string;
+  q?: string;
   limit?: number;
   offset?: number;
 }

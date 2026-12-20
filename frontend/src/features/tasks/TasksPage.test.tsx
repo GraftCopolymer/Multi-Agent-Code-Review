@@ -100,7 +100,7 @@ describe("TasksPage", () => {
       expect(taskCalls[taskCalls.length - 1][1]).toEqual(
         expect.objectContaining({
           project_id: "22222222-2222-4222-8222-222222222222",
-          keyword: "refund",
+          q: "refund",
         }),
       );
     });
@@ -113,7 +113,7 @@ describe("TasksPage", () => {
     await waitFor(() => {
       const taskCalls = apiGet.mock.calls.filter(([p]) => p === "/api/tasks");
       const last = taskCalls[taskCalls.length - 1][1];
-      expect(last).toEqual(expect.not.objectContaining({ days: expect.anything() }));
+      expect(last).toEqual(expect.objectContaining({ range: "all" }));
     });
   });
 });

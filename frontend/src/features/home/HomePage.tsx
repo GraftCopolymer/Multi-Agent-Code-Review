@@ -26,14 +26,14 @@ const LIMIT = 50;
 /** 主页：最近评审任务聚合流（含快速评审），三组筛选 + 分页，状态全部在 URL。 */
 export function HomePage() {
   const [params, setParams] = useSearchParams();
-  const days = params.get("range") ?? "7d";
+  const range = params.get("range") ?? "7d";
   const status = params.get("status") ?? "all";
   const verdict = params.get("verdict") ?? "all";
   const limit = Number(params.get("limit") ?? LIMIT);
   const offset = Number(params.get("offset") ?? 0);
 
   const feedParams: TaskFeedParams = {
-    days: days === "all" ? undefined : { "1d": 1, "3d": 3, "7d": 7 }[days],
+    range: range as TaskFeedParams["range"],
     status: status === "all" ? undefined : (status as "completed" | "unfinished"),
     verdict: verdict === "all" ? undefined : (verdict as "green" | "yellow" | "red"),
     limit,
@@ -59,7 +59,7 @@ export function HomePage() {
         <FilterPills
           label="时间"
           options={RANGE_OPTIONS}
-          value={days}
+          value={range}
           onChange={(value) => patch({ range: value, offset: "0" })}
         />
         <FilterPills

@@ -29,10 +29,11 @@ export function TasksPage() {
   const offset = Number(params.get("offset") ?? 0);
 
   const feedParams: TaskFeedParams = {
+    range: (params.get("range") ?? "all") as TaskFeedParams["range"],
     status: status as TaskFeedParams["status"],
     verdict: verdict as TaskFeedParams["verdict"],
     project_id: projectId,
-    keyword,
+    q: keyword,
     limit,
     offset,
   };
