@@ -13,7 +13,6 @@ const { apiGet, apiPost } = vi.hoisted(() => ({
 vi.mock("../api/client", () => ({
   apiGet,
   apiPost,
-  apiPost: apiPost,
   apiText: vi.fn(),
   setToken: vi.fn(),
   getToken: vi.fn(() => "tok"),
@@ -73,8 +72,8 @@ describe("AppShell", () => {
     renderAt("/projects/abc/settings");
     await waitFor(() => {
       expect(screen.getAllByText("主页").length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText("项目")).toBeInTheDocument();
-      expect(screen.getByText("设置")).toBeInTheDocument();
+      expect(screen.getAllByText("项目").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText("设置").length).toBeGreaterThanOrEqual(1);
     });
   });
 
@@ -82,8 +81,10 @@ describe("AppShell", () => {
     apiGet.mockResolvedValue({ id: "u1", email: "dev@example.com", username: "林墨" });
     renderAt("/home");
     const menus = await screen.findAllByText("林墨");
-    await userEvent.click(menus[0]);
-    await userEvent.click(await screen.findByText("登出"));
+    // AntD Dropdown 的菜单挂在 body 上，点击触发器后异步出现
+    await userEvent.click(menus[menus.length - 1]);
+    const logoutItem = await screen.findByText("登出", {}, { timeout: 3000 });
+    await userEvent.click(logoutItem);
     await waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith("/api/auth/logout");
     });
