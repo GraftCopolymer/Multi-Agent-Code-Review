@@ -61,7 +61,28 @@ export function QuickReviewPage() {
               还没有快速评审——点击上方按钮发起第一份
             </Typography.Text>
           ) : (
-            (data?.items ?? []).map((item) => <TaskRow key={item.task_id} item={item} />)
+            (data?.items ?? []).map((item) => (
+              <TaskRow
+                key={item.task_id}
+                item={{
+                  task_id: item.task_id,
+                  project_id: null,
+                  project_name: null,
+                  is_quick: true,
+                  trigger: item.trigger,
+                  source: item.source,
+                  target_kind: item.target_kind,
+                  target_object_key: item.target_object_key,
+                  target_version: item.target_version,
+                  state: item.state,
+                  conclusion: item.conclusion,
+                  created_at: item.created_at,
+                  started_at: item.started_at,
+                  ended_at: item.ended_at,
+                  progress: null,
+                }}
+              />
+            ))
           )}
         </div>
       </div>
