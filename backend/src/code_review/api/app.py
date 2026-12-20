@@ -16,6 +16,7 @@ from code_review.api.project_rules import build_rules_router
 from code_review.api.projects import build_invites_router, build_projects_router
 from code_review.api.reviews import build_reviews_router
 from code_review.api.schedules import build_schedules_router
+from code_review.api.tasks import build_tasks_router
 from code_review.api.webhooks import build_webhooks_router
 from code_review.auth.mail import MailSender, build_mail_sender
 from code_review.auth.service import (
@@ -46,6 +47,7 @@ from code_review.projects.service import (
     ProjectNotFoundError,
     ProjectService,
 )
+from code_review.review.aggregates import AggregateStore
 from code_review.review.contracts import ReviewTask
 from code_review.review.engine import ReviewEngine
 from code_review.review.model import OpenAIModelClient
@@ -229,6 +231,7 @@ def create_app(
         github_client_factory=github_client_factory or review_service.github_client_factory,
     )
     projects.register_delete_cleanup(schedules.delete_project_data)
+    aggregate_store = AggregateStore(sessionmaker)
     projects.register_delete_cleanup(webhooks.delete_project_data)
     app.state.projects = projects
     app.state.webhooks = webhooks
@@ -242,6 +245,7 @@ def create_app(
     app.include_router(
         build_reviews_router(review_service, current_user, uploads, results)
     )
+    app.include_router(build_tasks_router(aggregate_store, current_user))
     app.include_router(build_rules_router(rules_store, projects, current_user))
     app.include_router(build_schedules_router(schedules, projects, current_user))
     app.include_router(build_webhooks_router(webhooks, projects, current_user))
