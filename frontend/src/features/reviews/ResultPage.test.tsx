@@ -162,8 +162,8 @@ describe("ResultPage", () => {
     expect(screen.getAllByText(/建议/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("重试无上限，失败会阻塞请求线程")).toBeInTheDocument();
     expect(screen.getByText("重复计算")).toBeInTheDocument();
-    // 来源意见追溯
-    expect(screen.getByText(/security-1/)).toBeInTheDocument();
+    // 来源意见追溯（合并后两个来源都出现）
+    expect(screen.getAllByText(/security-1/).length).toBeGreaterThanOrEqual(1);
     // 元信息
     expect(screen.getByText(/8ead2a052a44/)).toBeInTheDocument();
     expect(screen.getByText(/12,?408|12408/)).toBeInTheDocument();
