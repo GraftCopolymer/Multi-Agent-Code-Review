@@ -129,6 +129,7 @@ export interface ReviewResult {
   usage: { input_tokens: number; output_tokens: number };
   prompt_versions: Record<string, string>;
   file_snapshots: FileSnapshotMeta[];
+  file_bodies: Record<string, string>;
 }
 
 export interface RepositoryLink {

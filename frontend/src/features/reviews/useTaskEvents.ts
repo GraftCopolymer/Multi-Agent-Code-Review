@@ -68,7 +68,7 @@ export function useTaskEvents(taskId: string): TaskEventState {
               if (record.event === "agent_finished") {
                 const agent = String(payload.agent ?? "");
                 const state = String(payload.status ?? "");
-                if (agent) {
+                if (agent && state) {
                   setAgentStatus((current) => ({ ...current, [agent]: state }));
                 }
               }

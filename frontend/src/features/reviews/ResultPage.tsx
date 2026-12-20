@@ -50,12 +50,6 @@ export function ResultPage() {
   }
   const result = resultQuery.data;
   const verdict = result.conclusion.verdict;
-  const verdictText =
-    verdict === "red"
-      ? "需要处理后才能合并"
-      : verdict === "yellow"
-        ? "建议处理后合并"
-        : "评审完整，无需处理";
   const verdictColor = verdictStyles[resolved][verdict === "red" ? "red" : verdict === "yellow" ? "yellow" : "green"];
 
   const verdictTexts: Record<string, string> = {
