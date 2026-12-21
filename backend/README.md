@@ -45,6 +45,7 @@ uv run python scripts/review_pr.py \
 
 - 数据库迁移通过 Alembic 管理（`alembic.ini` + `migrations/`），验收脚本会自动执行迁移。
 - `tree-sitter-language-pack` 固定在 0.x 线：1.x 起改为运行时下载语法包，离线环境不可用。
-- 定时评审（任务 12）与 GitHub Webhook（任务 13）已实现：计划与投递记录的 API、`ScheduleRunner.tick` 到期处置（`created/skipped_unchanged/skipped_running/baseline_error`）、Webhook 验签与只追加投递簿记、运行中任务的热更新（代次屏障、单槽合并、上限溢出补建）。决策与风险待办见 `docs/tasks-12-13-decisions.md`。
+- 定时评审（任务 12）与 GitHub Webhook（任务 13）已实现：计划与投递记录的 API、`ScheduleRunner.tick` 到期处置（`created/skipped_unchanged/skipped_running/baseline_error`）、Webhook 验签与只追加投递簿记、运行中任务的热更新（fetch/switch 分离、per-agent worktree、轮末驻留检查点、验收新鲜度检查、单槽合并、上限溢出补建；架构重设计决议见 `docs/tasks-12-13-decisions.md`"热更新架构重设计决议"节，完整方案见 `docs/deferred-items.md`）。
+- **热更新状态为单进程内存态（已知局限）**：pending head、代次、reload 日志与驻留状态均不落库；进程重启后运行中任务按恢复语义标记为 `RUNNING → FAILED`，未消费的变更不会自动补建（下一次同 head 的 Webhook 投递会经完成比较重新建任务）。此局限需在论文"局限"一节如实说明（TODO-4）；待处理 head 落库以便重启后补建的方案仍在评估中。
 - 环境变量新增：`SCHEDULE_TICK_SECONDS`（调度 tick 间隔，默认 30）、`HOT_RELOAD_LIMIT`（运行中热更新次数上限，默认 2）。
 - 定时评审的调度循环随 `run_scheduler_loop=True` 在应用 lifespan 内启动；单进程 uvicorn 部署。
