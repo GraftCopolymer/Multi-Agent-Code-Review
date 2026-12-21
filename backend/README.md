@@ -52,9 +52,9 @@ cp .env-template .env   # 然后填写以下变量；.env 不提交 Git
 ```sh
 SMTP_HOST=smtp.qq.com
 SMTP_PORT=587
-SMTP_USERNAME=your-account@qq.com
-SMTP_PASSWORD=你的SMTP授权码     # 邮箱设置里开启 SMTP 服务后生成的授权码，不是登录密码
-SMTP_FROM=your-account@qq.com    # 发件人地址，一般与 SMTP_USERNAME 一致
+SMTP_USERNAME=your-account@qq.com   # 登录名必须是完整邮箱地址，不是 QQ 号/账号别名（实测别名会被服务器直接断连）
+SMTP_PASSWORD=你的SMTP授权码     # 邮箱设置里开启 SMTP 服务后生成的授权码（QQ 为 16 位字母数字），不是登录密码
+SMTP_FROM=your-account@qq.com    # 发件人地址，与 SMTP_USERNAME 一致
 AUTH_CODE_TTL_SECONDS=600        # 验证码有效期（秒），邮件文案同步写"10 分钟"
 AUTH_CODE_RESEND_SECONDS=60      # 两次发码的最小间隔
 AUTH_CODE_MAX_ATTEMPTS=5         # 单个验证码最大尝试次数
