@@ -1,6 +1,7 @@
 import { Space, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, Outlet, useParams, useSearchParams } from "react-router-dom";
+import { ForbiddenPage, NotFoundPage } from "../../app/FallbackPages";
 import { apiGet } from "../../api/client";
 import type { Paginated, ProjectDetail, TaskOut } from "../../api/types";
 import { TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
@@ -19,7 +20,9 @@ export function ProjectPage() {
   }
   if (error || !project) {
     const detail = (error as { detail?: string })?.detail;
-    return <Typography.Text type="danger">{detail ?? "项目不存在"}</Typography.Text>;
+    return (error as { status?: number })?.status === 403
+      ? <ForbiddenPage detail={detail} />
+      : <div><NotFoundPage /><Typography.Text type="danger">{detail ?? "项目不存在"}</Typography.Text></div>;
   }
 
   return (

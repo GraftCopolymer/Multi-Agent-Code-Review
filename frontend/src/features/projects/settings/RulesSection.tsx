@@ -1,5 +1,6 @@
-import { Button, Card, Input, Upload, Typography } from "antd";
+import { Alert, Button, Card, Input, Modal, Upload, Typography } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { apiDelete, apiGet, apiPatch, apiPut } from "../../../api/client";
 
@@ -19,10 +20,21 @@ export function RulesSection({
   readOnly: boolean;
 }) {
   const queryClient = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const [busy, setBusy] = useState(false);
+  function closeDelete() {
+    const next = new URLSearchParams(params);
+    next.delete("delete");
+    setParams(next);
+  }
   const [pasteText, setPasteText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const { data } = useQuery({
+  const {
+    data,
+    isPending,
+    error: loadError,
+  } = useQuery({
     queryKey: ["rules", projectId],
     queryFn: () =>
       apiGet<{ documents: RuleDoc[]; active_version: number | null }>(
@@ -50,30 +62,76 @@ export function RulesSection({
   });
 
   async function activate(version: number) {
-    await apiPatch(`/api/projects/${projectId}/rules/active`, { version });
-    void queryClient.invalidateQueries({ queryKey: ["rules", projectId] });
+    setError(null);
+    setBusy(true);
+    try {
+      await apiPatch(`/api/projects/${projectId}/rules/active`, { version });
+      void queryClient.invalidateQueries({ queryKey: ["rules", projectId] });
+    } catch (exc) {
+      setError((exc as { detail?: string })?.detail || "切换失败");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function remove(doc: RuleDoc) {
-    await apiDelete(`/api/projects/${projectId}/rules/${doc.id}`);
-    void queryClient.invalidateQueries({ queryKey: ["rules", projectId] });
+    setError(null);
+    setBusy(true);
+    try {
+      await apiDelete(`/api/projects/${projectId}/rules/${doc.id}`);
+      void queryClient.invalidateQueries({ queryKey: ["rules", projectId] });
+      closeDelete();
+    } catch (exc) {
+      setError((exc as { detail?: string })?.detail || "删除失败");
+    } finally {
+      setBusy(false);
+    }
   }
 
   const docs = data?.documents ?? [];
 
   return (
     <div style={{ maxWidth: 560 }}>
+      {isPending && <Typography.Text>加载中…</Typography.Text>}
+      {loadError && <Alert type="error" title={loadError.message} />}
+      {error && <Alert type="error" title={error} />}
+      {!readOnly && params.has("delete") && (
+        <Modal
+          title="删除团队规范"
+          open
+          confirmLoading={busy}
+          okText="确认删除"
+          onCancel={closeDelete}
+          onOk={() => {
+            const doc = docs.find((item) => item.id === params.get("delete"));
+            if (doc) void remove(doc);
+          }}
+          okButtonProps={{
+            disabled: !docs.some((doc) => doc.id === params.get("delete")),
+          }}
+        >
+          <p>删除后不可恢复，确认删除此规范？</p>
+        </Modal>
+      )}
       {!readOnly && (
         <Card size="small" style={{ marginBottom: 12 }}>
           <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
             上传规范（Markdown / 粘贴文本）
           </Typography.Text>
           <Upload
+            accept=".md,.markdown,text/markdown"
+            disabled={upload.isPending}
             maxCount={1}
             showUploadList={false}
-            customRequest={({ file, onSuccess }) => {
-              upload.mutate({ file: file as File });
-              onSuccess?.({});
+            customRequest={({ file, onSuccess, onError }) => {
+              setError(null);
+              upload.mutate(
+                { file: file as File },
+                {
+                  onSuccess: () => onSuccess?.({}),
+                  onError: () => onError?.(new Error("上传失败")),
+                },
+              );
             }}
           >
             <Button size="small">选择 Markdown 文件</Button>
@@ -88,16 +146,12 @@ export function RulesSection({
           <Button
             size="small"
             style={{ marginTop: 6 }}
+            loading={upload.isPending}
             disabled={!pasteText.trim()}
             onClick={() => upload.mutate({ text: pasteText })}
           >
             保存粘贴文本
           </Button>
-          {error && (
-            <Typography.Text type="danger" style={{ display: "block", marginTop: 6 }}>
-              {error}
-            </Typography.Text>
-          )}
         </Card>
       )}
       {docs.length === 0 ? (
@@ -108,13 +162,21 @@ export function RulesSection({
             <Typography.Text strong>
               {doc.name}（v{doc.version}）
             </Typography.Text>
+            <Typography.Text style={{ marginLeft: 8 }}>
+              {new Date(doc.created_at).toLocaleDateString("zh-CN")}
+            </Typography.Text>
             {(data?.active_version ?? 0) === doc.version ? (
               <Typography.Text type="success" style={{ marginLeft: 10 }}>
                 生效中
               </Typography.Text>
             ) : (
               !readOnly && (
-                <Button size="small" style={{ marginLeft: 10 }} onClick={() => void activate(doc.version)}>
+                <Button
+                  size="small"
+                  style={{ marginLeft: 10 }}
+                  disabled={busy}
+                  onClick={() => void activate(doc.version)}
+                >
                   切换为生效
                 </Button>
               )
@@ -124,7 +186,11 @@ export function RulesSection({
                 size="small"
                 danger
                 style={{ marginLeft: 8 }}
-                onClick={() => void remove(doc)}
+                onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.set("delete", doc.id);
+                  setParams(next);
+                }}
               >
                 删除
               </Button>

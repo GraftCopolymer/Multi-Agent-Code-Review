@@ -1,110 +1,205 @@
-import Editor from "@monaco-editor/react";
+import "./ResultPage.css";
 import type { editor } from "monaco-editor";
-import { Select, Typography } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Typography } from "antd";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { apiGet } from "../../api/client";
-import type { FileSnapshotMeta } from "../../api/types";
+import type { FileSnapshotMeta, FileSnapshotOut } from "../../api/types";
+import { useTheme } from "../../theme/context";
 
-/** 按需拉取单个文件内容，带行号与变更行底纹；点击问题条目联动定位。 */
+const Editor = lazy(async () => {
+  await import("./monaco");
+  return import("@monaco-editor/react");
+});
+
+const languages: Record<string, string> = {
+  py: "python",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  ts: "typescript",
+  tsx: "typescript",
+  json: "json",
+  css: "css",
+  scss: "scss",
+  less: "less",
+  html: "html",
+  htm: "html",
+  xml: "xml",
+  svg: "xml",
+  md: "markdown",
+  mdx: "markdown",
+  yml: "yaml",
+  yaml: "yaml",
+  sh: "shell",
+  bash: "shell",
+  zsh: "shell",
+  sql: "sql",
+  go: "go",
+  rs: "rust",
+  java: "java",
+  kt: "kotlin",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  rb: "ruby",
+  php: "php",
+  swift: "swift",
+  toml: "ini",
+  ini: "ini",
+  diff: "diff",
+  patch: "diff",
+};
+const statusLabels: Record<string, string> = {
+  added: "新增",
+  modified: "已变更",
+  deleted: "已删除",
+  removed: "已删除",
+  renamed: "已重命名",
+  copied: "已复制",
+};
+
 export function CodePanel({
   taskId,
   snapshots,
   selected,
   selectedLine,
+  selectedSide = "new",
   onFileSelected,
 }: {
   taskId: string;
   snapshots: FileSnapshotMeta[];
   selected: string | null;
   selectedLine?: number | null;
+  selectedSide?: "old" | "new";
   onFileSelected: (path: string) => void;
 }) {
-  const initial = selected ?? snapshots[0]?.path ?? null;
+  const { resolved } = useTheme();
+  const currentPath = selected ?? snapshots[0]?.path ?? null;
+  const current = snapshots.find((item) => item.path === currentPath);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
-  const [content, setContent] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const fileQuery = useQuery({
+    queryKey: ["review-file", taskId, currentPath],
+    queryFn: () =>
+      apiGet<FileSnapshotOut>(`/api/reviews/${taskId}/files`, {
+        path: currentPath ?? undefined,
+      }),
+    enabled: Boolean(taskId && current && selectedSide === "new"),
+    retry: false,
+  });
 
   useEffect(() => {
-    if (!initial) return;
-    let cancelled = false;
-    setContent(null);
-    apiGet<{ path: string; content: string; status: string; changed_lines: number[] }>(
-      `/api/reviews/${taskId}/files`,
-      { path: initial },
-    )
-      .then((file) => {
-        if (!cancelled) {
-          setContent(file.content ?? "");
-          setError(null);
-        }
-      })
-      .catch((exc) => {
-        if (!cancelled) {
-          setContent(null);
-          setError((exc as { detail?: string })?.detail ?? "文件读取失败");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [taskId, initial]);
-
-  useEffect(() => {
-    if (selectedLine && editorRef.current) {
+    if (selectedLine && fileQuery.data && editorRef.current) {
       editorRef.current.revealLineInCenter(selectedLine);
       editorRef.current.setPosition({ lineNumber: selectedLine, column: 1 });
       editorRef.current.focus();
     }
-  }, [selectedLine, content]);
+  }, [taskId, currentPath, selectedLine, fileQuery.data]);
 
-  if (snapshots.length === 0) {
-    return <Typography.Text type="secondary">本次评审没有变更文件。</Typography.Text>;
-  }
-  const current = snapshots.find((item) => item.path === initial) ?? snapshots[0];
-
+  if (snapshots.length === 0)
+    return (
+      <Typography.Text type="secondary">本次评审没有变更文件。</Typography.Text>
+    );
+  const filename = currentPath?.split("/").pop()?.toLowerCase() ?? "";
+  const language =
+    filename === "dockerfile"
+      ? "dockerfile"
+      : (languages[filename.split(".").pop() ?? ""] ?? "plaintext");
   return (
-    <div>
-      <style>{`.review-changed-line { background-color: rgba(183, 121, 31, 0.12); box-shadow: inset 2px 0 0 #B7791F; }`}</style>
-      <Select
-        value={current.path}
-        style={{ width: "100%", marginBottom: 8 }}
-        onChange={(value) => onFileSelected(value)}
-        options={snapshots.map((item) => ({ value: item.path, label: item.path }))}
-      />
-      {error && <Typography.Text type="danger">{error}</Typography.Text>}
-      {content === null && !error ? (
-        <Typography.Text type="secondary">正在读取文件…</Typography.Text>
-      ) : content !== null ? (
-        <Editor
-          key={current.path}
-          height="420px"
-          language="plaintext"
-          value={content}
-          onMount={(mounted, monaco) => {
-            editorRef.current = mounted;
-            mounted.deltaDecorations(
-              [],
-              current.changed_lines.map((line) => ({
-                range: new monaco.Range(line, 1, line, 1),
-                options: { isWholeLine: true, className: "review-changed-line" },
-              })),
-            );
-            if (selectedLine) {
-              mounted.revealLineInCenter(selectedLine);
-              mounted.setPosition({ lineNumber: selectedLine, column: 1 });
-            }
-          }}
-          options={{
-            readOnly: true,
-            minimap: { enabled: false },
-            lineNumbers: "on",
-            scrollBeyondLastLine: false,
-            fontFamily: '"JetBrains Mono", "SF Mono", Consolas, monospace',
-            glyphMargin: false,
-          }}
-          theme={document.documentElement.dataset.theme === "dark" ? "vs-dark" : "light"}
+    <div className="review-code-panel">
+      <nav className="review-file-sidebar" aria-label="选择变更文件">
+        {snapshots.map((item) => (
+          <button
+            type="button"
+            key={item.path}
+            aria-current={item.path === currentPath}
+            onClick={() => onFileSelected(item.path)}
+          >
+            <code>{item.path}</code>
+            <small>
+              {statusLabels[item.status] ?? item.status} · 修改{" "}
+              {new Set(item.changed_lines).size} 行
+            </small>
+          </button>
+        ))}
+      </nav>
+      {!current ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="文件不在本次评审变更中，请选择变更文件或查看 diff。"
         />
-      ) : null}
+      ) : selectedSide === "old" ? (
+        <Alert
+          type="info"
+          showIcon
+          title="此位置位于旧侧，文件快照仅包含新侧内容，请查看 diff 中的旧侧行号。"
+        />
+      ) : (
+        <>
+          {fileQuery.isPending && (
+            <Typography.Text type="secondary">正在读取文件…</Typography.Text>
+          )}
+          {fileQuery.isError && (
+            <Alert
+              type="error"
+              showIcon
+              title={
+                (fileQuery.error as { detail?: string }).detail ??
+                "文件读取失败，请重试。"
+              }
+              action={
+                <Button onClick={() => void fileQuery.refetch()}>
+                  重新读取文件
+                </Button>
+              }
+            />
+          )}
+          {fileQuery.data && (
+            <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
+              <Editor
+                key={`${taskId}:${current.path}`}
+                height="420px"
+                language={language}
+                value={fileQuery.data.content}
+                theme={resolved === "dark" ? "vs-dark" : "light"}
+                onMount={(mounted, monaco) => {
+                  editorRef.current = mounted;
+                  mounted.deltaDecorations(
+                    [],
+                    [...new Set(current.changed_lines)].map((line) => ({
+                      range: new monaco.Range(line, 1, line, 1),
+                      options: {
+                        isWholeLine: true,
+                        className: "review-changed-line",
+                      },
+                    })),
+                  );
+                  if (selectedLine) {
+                    mounted.revealLineInCenter(selectedLine);
+                    mounted.setPosition({
+                      lineNumber: selectedLine,
+                      column: 1,
+                    });
+                  }
+                }}
+                options={{
+                  readOnly: true,
+                  minimap: { enabled: false },
+                  lineNumbers: "on",
+                  scrollBeyondLastLine: false,
+                  fontFamily:
+                    '"JetBrains Mono", "SF Mono", Consolas, monospace',
+                  glyphMargin: false,
+                }}
+              />
+            </Suspense>
+          )}
+        </>
+      )}
     </div>
   );
 }

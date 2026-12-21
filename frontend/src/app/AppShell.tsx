@@ -7,11 +7,12 @@ import {
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Avatar, Button, Dropdown, Layout, Menu, Space, theme as antdTheme } from "antd";
 import { useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { apiPost, setToken } from "../api/client";
+import { apiGet, apiPost, setToken } from "../api/client";
+import { useSession } from "./auth";
 import { useTheme } from "../theme/context";
 
 const MENU_ITEMS = [
@@ -27,31 +28,33 @@ const CRUMB_LABELS: Record<string, string> = {
   "quick-reviews": "快速评审",
   settings: "设置",
   new: "发起评审",
+  general: "评审配置",
+  repository: "代码仓库",
+  rules: "团队规范",
+  members: "成员与邀请",
+  schedules: "定时计划",
+  webhooks: "Webhook",
+  reviews: "评审任务",
+  execution: "执行进度",
 };
-
-interface Me {
-  id: string;
-  email: string;
-  username: string;
-}
 
 export function AppShell({ children }: { children?: React.ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { theme, setTheme } = useTheme();
+  const { user: me } = useSession();
+  const queryClient = useQueryClient();
   const { token: antdToken } = antdTheme.useToken();
   const [collapsed, setCollapsed] = useState(
     localStorage.getItem("review.sidebar") === "collapsed",
   );
 
-  const { data: me } = useQuery({
-    queryKey: ["me"],
-    queryFn: async () => {
-      const { apiGet } = await import("../api/client");
-      return apiGet<Me>("/api/auth/me");
-    },
+  const projectId = location.pathname.match(/^\/projects\/([^/]+)/)?.[1];
+  const { data: project } = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => apiGet<{ name: string }>(`/api/projects/${projectId}`),
+    enabled: Boolean(projectId),
     retry: false,
-    staleTime: 60_000,
   });
 
   function toggleCollapsed() {
@@ -67,13 +70,16 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
       // 令牌已在本地清除，登出接口失败不阻断
     }
     setToken(null);
+    queryClient.clear();
     navigate("/login");
   }
 
   const segments = location.pathname
     .split("/")
     .filter(Boolean)
-    .map((segment) => CRUMB_LABELS[segment] ?? decodeURIComponent(segment));
+    .map((segment, index) => index === 1 && projectId === segment
+      ? project?.name ?? "项目详情"
+      : CRUMB_LABELS[segment] ?? decodeURIComponent(segment));
   const crumbs =
     location.pathname === "/home" || location.pathname === "/"
       ? ["主页"]
@@ -87,6 +93,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         trigger={null}
         theme="light"
         width={168}
+        collapsedWidth={48}
         style={{ borderRight: `1px solid ${antdToken.colorBorderSecondary}` }}
       >
         <div
@@ -111,7 +118,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         <Menu
           mode="inline"
           inlineCollapsed={collapsed}
-          selectedKeys={[location.pathname]}
+          selectedKeys={[MENU_ITEMS.find((item) => location.pathname === item.key || location.pathname.startsWith(`${item.key}/`))?.key ?? "/tasks"]}
           items={MENU_ITEMS.map((item) => ({
             key: item.key,
             icon: item.icon,

@@ -19,7 +19,7 @@ vi.mock("../../api/client", () => ({
   apiPatch: vi.fn(),
   apiDelete: vi.fn(),
   setToken,
-  getToken: vi.fn(() => null),
+  getToken: () => localStorage.getItem("review.token"),
   ApiError: class ApiError extends Error {
     status: number;
     detail: string;
@@ -68,7 +68,16 @@ describe("JoinPage", () => {
     });
   });
 
+  it("shows sign-in guidance without calling the session endpoint when there is no token", async () => {
+    apiGet.mockRejectedValue(Object.assign(new Error("x"), { status: 401, detail: "未登录" }));
+    renderAt("/join?token=abc123");
+
+    expect(await screen.findByText(/加入项目需要先登录/)).toBeInTheDocument();
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
   it("auto-redeems when authenticated and navigates to the project", async () => {
+    localStorage.setItem("review.token", "session");
     apiGet.mockResolvedValue({ id: "u1", email: "dev@example.com", username: "dev" });
     apiPost.mockResolvedValue({ project_id: "p1", role: "member" });
     renderAt("/join?token=abc123");
@@ -82,6 +91,7 @@ describe("JoinPage", () => {
   });
 
   it("shows the backend reason when redemption fails", async () => {
+    localStorage.setItem("review.token", "session");
     apiGet.mockResolvedValue({ id: "u1", email: "dev@example.com", username: "dev" });
     apiPost.mockRejectedValue(Object.assign(new Error("x"), { status: 400, detail: "邀请链接无效或已过期" }));
     renderAt("/join?token=abc123");

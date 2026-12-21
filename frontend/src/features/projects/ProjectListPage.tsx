@@ -1,7 +1,7 @@
 import { Button, Card, Input, Modal, Space, Typography } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { apiGet, apiPost } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
 
@@ -12,6 +12,15 @@ export function ProjectListPage() {
   const scope = params.get("scope") ?? "joined";
   const keyword = params.get("q") ?? "";
   const createOpen = params.get("create") === "1";
+  const [draft, setDraft] = useState(keyword);
+
+  useEffect(() => setDraft(keyword), [keyword]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (draft !== keyword) patch({ q: draft || undefined });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [draft, keyword]);
 
   const { data: projects, isLoading } = useQuery({
     queryKey: ["projects", scope, keyword],
@@ -57,8 +66,8 @@ export function ProjectListPage() {
         </Button>
         <Input.Search
           placeholder="搜索项目名…"
-          defaultValue={keyword}
-          onSearch={(value) => patch({ q: value || undefined })}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
           style={{ width: 220 }}
         />
         <Button type="primary" onClick={() => patch({ create: "1" })}>

@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -104,6 +105,17 @@ describe("TasksPage", () => {
         }),
       );
     });
+  });
+
+  it("debounces keyword input into the URL and API query", async () => {
+    const user = userEvent.setup();
+    renderTasks();
+    const input = screen.getByPlaceholderText("搜索目标（PR / 文件 / 片段）");
+    await user.type(input, "refund");
+    await waitFor(() => {
+      const taskCalls = apiGet.mock.calls.filter(([path]) => path === "/api/tasks");
+      expect(taskCalls.at(-1)?.[1]).toEqual(expect.objectContaining({ q: "refund" }));
+    }, { timeout: 1000 });
   });
 
   it("defaults to all time ranges", async () => {

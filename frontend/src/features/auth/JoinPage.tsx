@@ -1,7 +1,7 @@
 import { Button, Card, Spin, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { apiGet, apiPost } from "../../api/client";
+import { apiGet, apiPost, getToken } from "../../api/client";
 
 interface Me {
   id: string;
@@ -13,11 +13,12 @@ export function JoinPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get("token");
-  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [authenticated, setAuthenticated] = useState<boolean | null>(() => getToken() ? null : false);
   const [message, setMessage] = useState<string | null>(null);
   const attempted = useRef(false);
 
   useEffect(() => {
+    if (!getToken()) return;
     let cancelled = false;
     apiGet<Me>("/api/auth/me")
       .then(() => {
@@ -68,7 +69,7 @@ export function JoinPage() {
             </Button>
           </>
         )}
-        {token && authenticated === true && (
+        {token && authenticated === true && !message && (
           <>
             <Typography.Text>正在加入项目…</Typography.Text>
             <Spin style={{ marginLeft: 8 }} />

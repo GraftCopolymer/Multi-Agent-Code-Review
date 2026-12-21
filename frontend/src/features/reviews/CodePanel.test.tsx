@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodePanel } from "./CodePanel";
+import { ThemeContext } from "../../theme/context";
 
 const { apiGet, revealLineInCenter, deltaDecorations } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -8,81 +10,187 @@ const { apiGet, revealLineInCenter, deltaDecorations } = vi.hoisted(() => ({
   deltaDecorations: vi.fn(() => ["decoration-1"]),
 }));
 vi.mock("../../api/client", () => ({ apiGet }));
+vi.mock("./monaco", () => ({}));
 vi.mock("@monaco-editor/react", () => ({
   default: ({
     value,
+    language,
+    theme,
+    options,
     onMount,
   }: {
     value: string;
-    onMount?: (
-      editor: {
-        revealLineInCenter: (line: number) => void;
-        setPosition: (position: { lineNumber: number; column: number }) => void;
-        focus: () => void;
-        deltaDecorations: (
-          oldDecorations: string[],
-          newDecorations: Array<{
-            range: unknown;
-            options: { isWholeLine: boolean; className: string };
-          }>,
-        ) => string[];
-      },
-      monaco: {
-        Range: new (
-          startLineNumber: number,
-          startColumn: number,
-          endLineNumber: number,
-          endColumn: number,
-        ) => unknown;
-      },
-    ) => void;
+    language?: string;
+    theme?: string;
+    options: { readOnly: boolean; lineNumbers: string };
+    onMount: (editor: unknown, monaco: unknown) => void;
   }) => {
-    onMount?.(
-      { revealLineInCenter, deltaDecorations, setPosition: vi.fn(), focus: vi.fn() },
+    onMount(
+      {
+        revealLineInCenter,
+        deltaDecorations,
+        setPosition: vi.fn(),
+        focus: vi.fn(),
+      },
       {
         Range: class {
           startLineNumber: number;
-          startColumn: number;
-          endLineNumber: number;
-          endColumn: number;
-          constructor(startLineNumber: number, startColumn: number, endLineNumber: number, endColumn: number) {
-            this.startLineNumber = startLineNumber;
-            this.startColumn = startColumn;
-            this.endLineNumber = endLineNumber;
-            this.endColumn = endColumn;
+          constructor(line: number) {
+            this.startLineNumber = line;
           }
         },
       },
     );
-    return <pre data-testid="code-editor">{value}</pre>;
+    return (
+      <pre
+        data-testid="code-editor"
+        data-language={language}
+        data-theme={theme}
+        data-readonly={options.readOnly}
+        data-lines={options.lineNumbers}
+      >
+        {value}
+      </pre>
+    );
   },
 }));
+
+const snapshots = [
+  { path: "src/main.py", status: "modified", changed_lines: [3] },
+];
+function wrapper({ children }: { children: React.ReactNode }) {
+  return (
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <ThemeContext.Provider
+        value={{ theme: "dark", resolved: "dark", setTheme: vi.fn() }}
+      >
+        {children}
+      </ThemeContext.Provider>
+    </QueryClientProvider>
+  );
+}
 
 beforeEach(() => {
   apiGet.mockReset();
   revealLineInCenter.mockReset();
   deltaDecorations.mockReset();
   deltaDecorations.mockReturnValue(["decoration-1"]);
-  apiGet.mockResolvedValue({ path: "src/main.py", content: "one\ntwo\nthree", status: "modified", changed_lines: [3] });
+  apiGet.mockResolvedValue({
+    path: "src/main.py",
+    content: "one\ntwo\nthree",
+    status: "modified",
+    changed_lines: [3],
+  });
 });
 
 describe("CodePanel", () => {
-  it("renders file contents in Monaco, highlights changed lines, and reveals findings", async () => {
+  it("renders read-only language-aware code with snapshot highlights and finding navigation", async () => {
     render(
       <CodePanel
         taskId="review-1"
-        snapshots={[{ path: "src/main.py", status: "modified", changed_lines: [3] }]}
+        snapshots={snapshots}
         selected="src/main.py"
         selectedLine={3}
         onFileSelected={vi.fn()}
       />,
+      { wrapper },
     );
-
-    expect(await screen.findByTestId("code-editor")).toHaveTextContent("one two three");
+    expect(await screen.findByTestId("code-editor")).toHaveTextContent(
+      "one two three",
+    );
+    expect(screen.getByTestId("code-editor")).toHaveAttribute(
+      "data-language",
+      "python",
+    );
+    expect(screen.getByTestId("code-editor")).toHaveAttribute(
+      "data-theme",
+      "vs-dark",
+    );
+    expect(screen.getByTestId("code-editor")).toHaveAttribute(
+      "data-readonly",
+      "true",
+    );
+    expect(screen.getByTestId("code-editor")).toHaveAttribute(
+      "data-lines",
+      "on",
+    );
+    expect(screen.getAllByText(/修改 1 行/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/已变更/).length).toBeGreaterThan(0);
     await waitFor(() => expect(revealLineInCenter).toHaveBeenCalledWith(3));
     expect(deltaDecorations).toHaveBeenCalledWith(
       [],
-      [expect.objectContaining({ options: { isWholeLine: true, className: "review-changed-line" } })],
+      [
+        expect.objectContaining({
+          range: expect.objectContaining({ startLineNumber: 3 }),
+          options: { isWholeLine: true, className: "review-changed-line" },
+        }),
+      ],
     );
+  });
+
+  it("keys file requests by task and path and removes stale content during navigation", async () => {
+    const view = render(
+      <CodePanel
+        taskId="review-1"
+        snapshots={snapshots}
+        selected="src/main.py"
+        onFileSelected={vi.fn()}
+      />,
+      { wrapper },
+    );
+    await screen.findByTestId("code-editor");
+    apiGet.mockImplementation(() => new Promise(() => {}));
+    view.rerender(
+      <CodePanel
+        taskId="review-2"
+        snapshots={snapshots}
+        selected="src/main.py"
+        onFileSelected={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(apiGet).toHaveBeenCalledWith("/api/reviews/review-2/files", {
+        path: "src/main.py",
+      }),
+    );
+    expect(screen.queryByText("one two three")).not.toBeInTheDocument();
+    expect(screen.getByText("正在读取文件…")).toBeInTheDocument();
+  });
+
+  it("shows an unavailable selected location without displaying an unrelated file", async () => {
+    render(
+      <CodePanel
+        taskId="review-1"
+        snapshots={snapshots}
+        selected="missing.py"
+        onFileSelected={vi.fn()}
+      />,
+      { wrapper },
+    );
+    expect(
+      await screen.findByText(/文件不在本次评审变更中/),
+    ).toBeInTheDocument();
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it("surfaces file errors and gives a retry action", async () => {
+    apiGet.mockRejectedValue({ detail: "文件读取权限不足" });
+    render(
+      <CodePanel
+        taskId="review-1"
+        snapshots={snapshots}
+        selected="src/main.py"
+        onFileSelected={vi.fn()}
+      />,
+      { wrapper },
+    );
+    expect(await screen.findByText(/文件读取权限不足/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "重新读取文件" }),
+    ).toBeInTheDocument();
   });
 });

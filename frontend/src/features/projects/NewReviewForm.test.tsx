@@ -110,6 +110,19 @@ describe("NewReviewForm", () => {
     });
   });
 
+  it("reports upload errors to the user and Ant Upload", async () => {
+    apiPost.mockRejectedValueOnce(Object.assign(new Error("文件过大"), { detail: "文件过大" }));
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.click(screen.getByText("上传文件"));
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File(["VALUE = 1"], "a.py"));
+
+    expect(await screen.findByText(/文件过大/)).toBeInTheDocument();
+    expect(screen.getByText(/上传失败/)).toBeInTheDocument();
+  });
+
   it("rejects submission without any source", async () => {
     const user = userEvent.setup();
     renderForm();

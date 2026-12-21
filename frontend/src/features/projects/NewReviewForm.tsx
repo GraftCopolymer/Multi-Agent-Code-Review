@@ -30,6 +30,7 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
   const [enabledAgents, setEnabledAgents] = useState<string[]>(AGENTS.map((a) => a.key));
   const [promptOverrides, setPromptOverrides] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   async function submit() {
@@ -69,20 +70,28 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
   async function upload(options: {
     file: unknown;
     onSuccess?: (result?: unknown) => void;
+    onError?: (error: Error) => void;
   }): Promise<void> {
-    const formData = new FormData();
-    formData.append("file", options.file as File);
-    const ref = await apiPost<{ upload_id: string; filename: string }>(
-      "/api/uploads",
-      formData,
-      { project_id: projectId },
-    );
-    setUploadIds((current) => [...current, ref.upload_id]);
-    setFiles((current) => [
-      ...current,
-      { uid: ref.upload_id, name: ref.filename, status: "done" } as UploadFile,
-    ]);
-    options.onSuccess?.();
+    try {
+      setUploadError(null);
+      const formData = new FormData();
+      formData.append("file", options.file as File);
+      const ref = await apiPost<{ upload_id: string; filename: string }>(
+        "/api/uploads",
+        formData,
+        { project_id: projectId },
+      );
+      setUploadIds((current) => [...current, ref.upload_id]);
+      setFiles((current) => [
+        ...current,
+        { uid: ref.upload_id, name: ref.filename, status: "done" } as UploadFile,
+      ]);
+      options.onSuccess?.();
+    } catch (exc) {
+      const error = exc instanceof Error ? exc : new Error("上传失败，请重试");
+      setUploadError(`上传失败，${error.message}。可重新选择文件重试。`);
+      options.onError?.(error);
+    }
   }
 
   return (
@@ -90,14 +99,18 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
       <Typography.Paragraph strong>代码来源（三选一）</Typography.Paragraph>
       <Radio.Group
         value={source}
-        onChange={(event) => setSource(event.target.value as Source)}
+        onChange={(event) => {
+          const next = event.target.value as Source;
+          setSource(next);
+          if (next !== "pull_request" && contextLevel === "repository") setContextLevel(null);
+        }}
         options={[
           { value: "pull_request", label: "GitHub PR" },
           { value: "files", label: "上传文件" },
           { value: "snippet", label: "粘贴片段" },
         ]}
       />
-      <Space direction="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
+      <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
         {source === "pull_request" && (
           <Input placeholder="https://github.com/owner/repo/pull/7" value={pullRequest} onChange={(event) => setPullRequest(event.target.value)} />
         )}
@@ -111,10 +124,12 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
         )}
         {source === "files" && (
           <Upload
+            multiple
             customRequest={(options) => {
               void upload({
                 file: options.file,
                 onSuccess: (result: unknown) => options.onSuccess?.(result),
+                onError: options.onError,
               });
             }}
             fileList={files}
@@ -150,7 +165,7 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
           );
         })}
       </Space>
-      <Space direction="vertical" style={{ width: "100%", marginTop: 8 }} size={6}>
+      <Space orientation="vertical" style={{ width: "100%", marginTop: 8 }} size={6}>
         {AGENTS.filter((agent) => enabledAgents.includes(agent.key)).map((agent) => (
           <Input.TextArea
             key={agent.key}
@@ -177,7 +192,7 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
           options={[
             { value: "diff", label: "仅 diff" },
             { value: "files", label: "变更文件全文" },
-            { value: "repository", label: "完整代码库上下文（repository）" },
+            { value: "repository", label: "完整代码库上下文（repository）", disabled: source !== "pull_request" },
           ]}
         />
         {source !== "pull_request" && contextLevel === "repository" && (
@@ -187,6 +202,7 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
         )}
       </Typography.Paragraph>
 
+      {uploadError && <Typography.Text type="danger" style={{ display: "block" }}>{uploadError}</Typography.Text>}
       {error && <Typography.Text type="danger">{error}</Typography.Text>}
       <div style={{ marginTop: 12 }}>
         <Button type="primary" loading={submitting} onClick={() => void submit()}>

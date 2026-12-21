@@ -1,9 +1,15 @@
-import Editor from "@monaco-editor/react";
-import { Drawer, Typography } from "antd";
-import { useEffect, useState } from "react";
+import { lazy, Suspense } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Drawer, Typography } from "antd";
 import { apiText } from "../../api/client";
+import { useTheme } from "../../theme/context";
 
-/** diff 视图：只读文本 + 预算截断提示（与报告口径一致）。 */
+const Editor = lazy(async () => {
+  await import("./monaco");
+  return import("@monaco-editor/react");
+});
+
+/** 后端返回实际输入的统一 diff，使用只读 diff 语法编辑器。 */
 export function DiffDrawer({
   open,
   taskId,
@@ -17,38 +23,60 @@ export function DiffDrawer({
   truncated: boolean;
   ratio: number;
 }) {
-  const [text, setText] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open || text !== null) return;
-    apiText(`/api/reviews/${taskId}/diff`)
-      .then((body) => setText(body))
-      .catch((exc) => setText(`diff 读取失败：${(exc as { detail?: string })?.detail ?? ""}`));
-  }, [open, taskId, text]);
-
+  const { resolved } = useTheme();
+  const diffQuery = useQuery({
+    queryKey: ["review-diff", taskId],
+    queryFn: () => apiText(`/api/reviews/${taskId}/diff`),
+    enabled: open && Boolean(taskId),
+    retry: false,
+  });
   return (
-    <Drawer title="评审 diff（实际输入）" open={open} onClose={onClose} size={720}>
+    <Drawer
+      title="评审 diff（实际输入）"
+      open={open}
+      onClose={onClose}
+      size="min(720px, 100vw)"
+    >
       {truncated && (
-        <Typography.Text type="warning" style={{ display: "block", marginBottom: 10 }}>
-          diff 已按输入预算截断（保留 {Math.round(ratio * 100)}%），完整变更请到仓库查看。
-        </Typography.Text>
-      )}
-      {text === null ? (
-        <Typography.Text type="secondary">正在读取 diff…</Typography.Text>
-      ) : (
-        <Editor
-          height="70vh"
-          language="diff"
-          value={text}
-          theme={document.documentElement.dataset.theme === "dark" ? "vs-dark" : "light"}
-          options={{
-            readOnly: true,
-            minimap: { enabled: false },
-            lineNumbers: "on",
-            scrollBeyondLastLine: false,
-            fontFamily: '"JetBrains Mono", "SF Mono", Consolas, monospace',
-          }}
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title={`diff 已按输入预算截断（保留 ${Math.round(ratio * 100)}%），完整变更请到仓库查看。`}
         />
+      )}
+      {open && diffQuery.isPending && (
+        <Typography.Text type="secondary">正在读取 diff…</Typography.Text>
+      )}
+      {open && diffQuery.isError && (
+        <Alert
+          type="error"
+          showIcon
+          title={`diff 读取失败：${(diffQuery.error as { detail?: string }).detail ?? "请重试"}`}
+          action={
+            <Button onClick={() => void diffQuery.refetch()}>
+              重新读取 diff
+            </Button>
+          }
+        />
+      )}
+      {open && diffQuery.data !== undefined && (
+        <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
+          <Editor
+            key={taskId}
+            height="70vh"
+            language="diff"
+            value={diffQuery.data}
+            theme={resolved === "dark" ? "vs-dark" : "light"}
+            options={{
+              readOnly: true,
+              minimap: { enabled: false },
+              lineNumbers: "on",
+              scrollBeyondLastLine: false,
+              fontFamily: '"JetBrains Mono", "SF Mono", Consolas, monospace',
+            }}
+          />
+        </Suspense>
       )}
     </Drawer>
   );

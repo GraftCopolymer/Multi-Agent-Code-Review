@@ -54,6 +54,10 @@ export interface TaskOut {
   config_snapshot: Record<string, unknown>;
 }
 
+export interface TaskDetailOut extends TaskOut {
+  project_id: string | null;
+}
+
 export interface FindingLocation {
   path: string;
   side: "old" | "new";
@@ -100,6 +104,20 @@ export interface FileSnapshotMeta {
   changed_lines: number[];
 }
 
+export interface FileSnapshotOut extends FileSnapshotMeta {
+  content: string;
+}
+
+export interface ToolEvent {
+  agent: string;
+  round: number;
+  tool: string;
+  arguments: string;
+  status: string;
+  truncated: boolean;
+  duration_ms: number;
+}
+
 export interface ReviewResult {
   state: "completed" | "partial" | "failed";
   version: string;
@@ -109,10 +127,16 @@ export interface ReviewResult {
   input_truncated: boolean;
   input_ratio: number;
   rules_used: string[];
-  tool_events: unknown[];
+  input_diff: string;
+  tool_events: ToolEvent[];
   raw_findings: RawFinding[];
   superseded_findings: RawFinding[];
-  reloads: { from_head: string; to_head: string; status: "applied" | "failed"; reason: string | null }[];
+  reloads: {
+    from_head: string;
+    to_head: string;
+    status: "applied" | "failed";
+    reason: string | null;
+  }[];
   arbitration: ArbitrationDecision[];
   arbitration_failures: string[];
   final_findings: FinalFinding[];
@@ -156,8 +180,22 @@ export interface ProjectConfig {
   use_repository_context: boolean;
 }
 
-export interface ProjectDetail extends ProjectOut {
+export interface ProjectDetail extends Pick<
+  ProjectOut,
+  "id" | "name" | "role" | "created_at" | "repository"
+> {
   config: ProjectConfig;
+}
+
+export interface InviteOut {
+  id: string;
+  role: "admin" | "member";
+  status: "pending" | "redeemed";
+  created_at: string;
+  expires_at: string;
+  consumed_at: string | null;
+  token_prefix: string;
+  redeemed_by: Me | null;
 }
 
 export interface Me {

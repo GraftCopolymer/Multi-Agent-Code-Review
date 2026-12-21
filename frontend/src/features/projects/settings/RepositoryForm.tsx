@@ -1,51 +1,68 @@
 import { Button, Input, Typography } from "antd";
 import { useState } from "react";
 import { apiPost, apiPut } from "../../../api/client";
-import type { ProjectDetail } from "../../../api/types";
+import type { ProjectDetail, RepositoryLink } from "../../../api/types";
 
 /** 仓库配置：先验证再保存；成功展示已链接状态。 */
 export function RepositoryForm({
   projectId,
   project,
+  readOnly = project.role === "member",
 }: {
   projectId: string;
   project: ProjectDetail;
+  readOnly?: boolean;
 }) {
   const [owner, setOwner] = useState(project.repository?.owner ?? "");
   const [repo, setRepo] = useState(project.repository?.repo ?? "");
   const [token, setToken] = useState("");
-  const [verified, setVerified] = useState(project.repository !== null);
+  const [verified, setVerified] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const currentValues = JSON.stringify([owner, repo, token]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [savedRepository, setSavedRepository] = useState<RepositoryLink | null>(
+    null,
+  );
+  const linkedRepository = savedRepository ?? project.repository;
   const [error, setError] = useState<string | null>(null);
 
   async function verify() {
     setError(null);
+    setVerifying(true);
+    setVerified(null);
     try {
       await apiPost(`/api/projects/${projectId}/repository/verify`, {
         repository: { owner, repo },
         credentials: { token },
       });
-      setVerified(true);
+      setVerified(currentValues);
     } catch (exc) {
-      setVerified(false);
+      setVerified(null);
       const detail = (exc as { detail?: string })?.detail;
       setError(typeof detail === "string" && detail ? detail : "验证失败");
+    } finally {
+      setVerifying(false);
     }
   }
 
   async function save() {
-    if (!verified) {
+    if (readOnly || verifying || verified !== currentValues) {
       setError("请先验证连接");
       return;
     }
     setSaving(true);
+    setSaved(false);
     setError(null);
     try {
-      await apiPut(`/api/projects/${projectId}/repository`, {
-        repository: { owner, repo },
-        credentials: { token },
-      });
+      const linked = await apiPut<RepositoryLink>(
+        `/api/projects/${projectId}/repository`,
+        {
+          repository: { owner, repo },
+          credentials: { token },
+        },
+      );
+      setSavedRepository(linked);
       setSaved(true);
     } catch (exc) {
       const detail = (exc as { detail?: string })?.detail;
@@ -58,37 +75,56 @@ export function RepositoryForm({
   return (
     <div style={{ maxWidth: 480 }}>
       <Typography.Paragraph>
-        {project.repository
-          ? `已关联：${project.repository.owner}/${project.repository.repo}`
+        {linkedRepository
+          ? `已关联：${linkedRepository.owner}/${linkedRepository.repo}`
           : "尚未关联仓库"}
       </Typography.Paragraph>
+      {readOnly && <Typography.Text type="secondary">只读访问</Typography.Text>}
       <Input
         placeholder="仓库 Owner"
         value={owner}
         onChange={(event) => setOwner(event.target.value)}
         style={{ marginBottom: 8 }}
+        disabled={readOnly}
       />
       <Input
         placeholder="仓库名"
         value={repo}
         onChange={(event) => setRepo(event.target.value)}
         style={{ marginBottom: 8 }}
+        disabled={readOnly}
       />
       <Input.Password
         placeholder="访问令牌（私密仓库需要）"
         value={token}
         onChange={(event) => setToken(event.target.value)}
         style={{ marginBottom: 8 }}
+        disabled={readOnly}
       />
       {error && <Typography.Text type="danger">{error}</Typography.Text>}
       <div style={{ marginTop: 10 }}>
-        <Button onClick={() => void verify()}>验证连接</Button>
-        <Button type="primary" style={{ marginLeft: 10 }} loading={saving} onClick={() => void save()}>
+        <Button
+          onClick={() => void verify()}
+          loading={verifying}
+          disabled={readOnly || !owner.trim() || !repo.trim()}
+        >
+          验证连接
+        </Button>
+        <Button
+          type="primary"
+          style={{ marginLeft: 10 }}
+          loading={saving}
+          onClick={() => void save()}
+          disabled={readOnly || verifying || verified !== currentValues}
+        >
           保存仓库设置
         </Button>
       </div>
       {saved && (
-        <Typography.Text type="success" style={{ display: "block", marginTop: 8 }}>
+        <Typography.Text
+          type="success"
+          style={{ display: "block", marginTop: 8 }}
+        >
           已保存
         </Typography.Text>
       )}

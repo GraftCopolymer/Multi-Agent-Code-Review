@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "../theme/ThemeProvider";
 import { AppShell } from "./AppShell";
+import { SessionProvider } from "./auth";
 
 const { apiGet, apiPost } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -28,9 +29,11 @@ function renderAt(initial: string) {
     <ThemeProvider>
       <QueryClientProvider client={qc()}>
         <MemoryRouter initialEntries={[initial]}>
-          <Routes>
-            <Route path="*" element={<AppShell><div data-testid="outlet">内容</div></AppShell>} />
-          </Routes>
+          <SessionProvider>
+            <Routes>
+              <Route path="*" element={<AppShell><div data-testid="outlet">内容</div></AppShell>} />
+            </Routes>
+          </SessionProvider>
         </MemoryRouter>
       </QueryClientProvider>
     </ThemeProvider>,
@@ -57,6 +60,13 @@ describe("AppShell", () => {
     // 当前菜单高亮
     expect(screen.getByRole("link", { name: "主页" }).className).toContain("active");
     expect(screen.getByRole("link", { name: "项目" }).className).not.toContain("active");
+  });
+
+  it("keeps the projects menu selected on nested project routes", async () => {
+    apiGet.mockResolvedValue({ id: "u1", email: "e@example.com", username: "dev" });
+    renderAt("/projects/p1/tasks");
+    await screen.findByRole("link", { name: "项目" });
+    expect(screen.getByRole("link", { name: "项目" }).className).toContain("active");
   });
 
   it("collapses to icon-only sidebar and persists", async () => {

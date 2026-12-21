@@ -1,7 +1,7 @@
 import { Button, Input, Select, Space, Typography } from "antd";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
 import { TaskFeed } from "../reviews/TaskFeed";
@@ -59,6 +59,17 @@ export function TasksPage() {
 
   const [draft, setDraft] = useState(keyword ?? "");
 
+  useEffect(() => {
+    setDraft(keyword ?? "");
+  }, [keyword]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (draft !== (keyword ?? "")) patch({ q: draft || undefined, offset: "0" });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [draft, keyword]);
+
   function search() {
     patch({ q: draft || undefined, offset: "0" });
   }
@@ -109,7 +120,7 @@ export function TasksPage() {
       <TaskFeed
         items={data?.items ?? []}
         loading={isFetching}
-        emptyHint={<div>没有匹配的评审任务——调整筛选或发起一次评审</div>}
+        emptyHint={<div>没有匹配的评审任务。<Link to="/quick-reviews?new=1">发起快速评审</Link>或调整筛选。</div>}
         pagination={
           <TaskListPagination
             total={data?.total ?? 0}

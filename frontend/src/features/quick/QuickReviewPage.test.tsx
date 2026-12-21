@@ -99,6 +99,30 @@ describe("QuickReviewPage", () => {
     expect(await screen.findByText("第 4 / 7 页 · 共 70 条")).toBeInTheDocument();
   });
 
+  it("submits temporary agent prompts with a quick review", async () => {
+    apiPost.mockResolvedValue({ task_id: "t-prompt" });
+    const user = userEvent.setup();
+    renderAt("/quick-reviews?new=1");
+    await user.type(await screen.findByPlaceholderText(/粘贴代码片段/), "x = 1");
+    await user.click(screen.getByText("临时提示词（可选）"));
+    await user.type(screen.getByRole("textbox", { name: "安全 临时提示词" }), "检查注入");
+    await user.click(screen.getByRole("button", { name: "提交评审" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/quick-reviews", expect.objectContaining({
+      prompt_overrides: { security: "检查注入" },
+    })));
+  });
+
+  it("shows upload failures and allows retry", async () => {
+    apiPost.mockRejectedValueOnce(Object.assign(new Error("文件过大"), { detail: "文件过大" }));
+    const user = userEvent.setup();
+    renderAt("/quick-reviews?new=1");
+    await screen.findByPlaceholderText(/粘贴代码片段/);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File(["VALUE = 1"], "a.py"));
+
+    expect(await screen.findByText(/上传失败，文件过大/)).toBeInTheDocument();
+  });
+
   it("blocks double submission with loading state", async () => {
     let resolveSubmission: (value: { task_id: string }) => void = () => {};
     apiPost.mockImplementation(

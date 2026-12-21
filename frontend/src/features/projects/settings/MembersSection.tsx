@@ -1,6 +1,7 @@
-import { Button, Card, Input, Modal, Select, Typography } from "antd";
+import { Alert, Button, Card, Input, Modal, Select, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { apiDelete, apiGet, apiPatch, apiPost } from "../../../api/client";
 
 interface MemberInfo {
@@ -40,14 +41,30 @@ export function MembersSection({
   const mayManageMember = (role: MemberInfo["role"]) =>
     !readOnly &&
     canManageMembers !== false &&
-    (actorRole === "owner" ? role !== "owner" : actorRole === "admin" && role === "member");
+    (actorRole === "owner"
+      ? role !== "owner"
+      : actorRole === "admin" && role === "member");
   const mayChangeRole = (role: MemberInfo["role"]) =>
-    canChangeRoles !== false && mayManageMember(role);
-  const canInviteMembers = !readOnly && (canInvite ?? true);
+    actorRole === "owner" && canChangeRoles !== false && mayManageMember(role);
+  const canInviteMembers =
+    !readOnly && actorRole === "owner" && canInvite !== false;
+  const [params, setParams] = useSearchParams();
+  const [busy, setBusy] = useState(false);
+  function closeInvite() {
+    setInviteToken(null);
+    const next = new URLSearchParams(params);
+    next.delete("invite");
+    setParams(next);
+  }
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [inviteRole, setInviteRole] = useState<"admin" | "member">("member");
   const [inviteTtl, setInviteTtl] = useState(7);
   const [error, setError] = useState<string | null>(null);
+
+  const inviteOpen = params.get("invite") === "token" && canInviteMembers;
+  useEffect(() => {
+    if (!inviteOpen) setInviteToken(null);
+  }, [inviteOpen]);
 
   const members = useQuery({
     queryKey: ["members", projectId],
@@ -59,47 +76,97 @@ export function MembersSection({
   });
 
   async function changeRole(userId: string, role: "admin" | "member") {
-    await apiPatch(`/api/projects/${projectId}/members/${userId}`, { role });
-    void queryClient.invalidateQueries({ queryKey: ["members", projectId] });
+    setBusy(true);
+    setError(null);
+    try {
+      await apiPatch(`/api/projects/${projectId}/members/${userId}`, { role });
+      void queryClient.invalidateQueries({ queryKey: ["members", projectId] });
+    } catch (exc) {
+      setError((exc as { detail?: string })?.detail || "角色修改失败");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function removeMember(userId: string) {
-    await apiDelete(`/api/projects/${projectId}/members/${userId}`);
-    void queryClient.invalidateQueries({ queryKey: ["members", projectId] });
+    setBusy(true);
+    setError(null);
+    try {
+      await apiDelete(`/api/projects/${projectId}/members/${userId}`);
+      void queryClient.invalidateQueries({ queryKey: ["members", projectId] });
+    } catch (exc) {
+      setError((exc as { detail?: string })?.detail || "移除失败");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function createInvite() {
     setError(null);
+    setBusy(true);
     try {
       const created = await apiPost<{ invite_id: string; token: string }>(
         `/api/projects/${projectId}/invites`,
         { role: inviteRole, ttl_days: inviteTtl },
       );
       setInviteToken(created.token);
+      const next = new URLSearchParams(params);
+      next.set("invite", "token");
+      setParams(next);
       void queryClient.invalidateQueries({ queryKey: ["invites", projectId] });
     } catch (exc) {
       setError((exc as { detail?: string })?.detail ?? "邀请创建失败");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function revoke(id: string) {
-    await apiDelete(`/api/projects/${projectId}/invites/${id}`);
-    void queryClient.invalidateQueries({ queryKey: ["invites", projectId] });
+    setBusy(true);
+    setError(null);
+    try {
+      await apiDelete(`/api/projects/${projectId}/invites/${id}`);
+      void queryClient.invalidateQueries({ queryKey: ["invites", projectId] });
+    } catch (exc) {
+      setError((exc as { detail?: string })?.detail || "撤销失败");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <div style={{ maxWidth: 600 }}>
+      {(members.isPending || invites.isPending) && (
+        <Typography.Text>加载中…</Typography.Text>
+      )}
+      {(error || members.error || invites.error) && (
+        <Alert
+          type="error"
+          title={error || members.error?.message || invites.error?.message}
+        />
+      )}
       <Card title="成员" size="small" style={{ marginBottom: 12 }}>
         {(members.data ?? []).map((member) => (
-          <div key={member.user_id} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+          <div
+            key={member.user_id}
+            style={{
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              marginBottom: 8,
+            }}
+          >
             <Typography.Text strong>{member.username}</Typography.Text>
             <Typography.Text>{member.email}</Typography.Text>
             {mayChangeRole(member.role) ? (
               <Select
+                disabled={busy}
                 aria-label={`${member.username} 角色`}
                 size="small"
                 value={member.role as "admin" | "member"}
-                onChange={(role: "admin" | "member") => void changeRole(member.user_id, role)}
+                onChange={(role: "admin" | "member") =>
+                  void changeRole(member.user_id, role)
+                }
                 options={[
                   { value: "admin", label: "Admin" },
                   { value: "member", label: "Member" },
@@ -109,7 +176,12 @@ export function MembersSection({
               <Typography.Text>{roleLabel(member.role)}</Typography.Text>
             )}
             {mayManageMember(member.role) && (
-              <Button size="small" danger onClick={() => void removeMember(member.user_id)}>
+              <Button
+                size="small"
+                danger
+                disabled={busy}
+                onClick={() => void removeMember(member.user_id)}
+              >
                 移除
               </Button>
             )}
@@ -134,39 +206,68 @@ export function MembersSection({
             min={1}
             max={30}
             value={inviteTtl}
-            onChange={(event) => setInviteTtl(Math.min(30, Math.max(1, Number(event.target.value) || 1)))}
+            onChange={(event) =>
+              setInviteTtl(
+                Math.min(30, Math.max(1, Number(event.target.value) || 1)),
+              )
+            }
             style={{ width: 120, marginLeft: 8 }}
           />
-          <Button style={{ marginLeft: 8 }} onClick={() => void createInvite()}>
+          <Button
+            loading={busy}
+            style={{ marginLeft: 8 }}
+            onClick={() => void createInvite()}
+          >
             生成邀请链接
           </Button>
-          {error && <Typography.Text type="danger">{error}</Typography.Text>}
-          {inviteToken && (
+
+          {inviteOpen && (
             <Modal
               title="邀请令牌（仅显示一次）"
               open
-              onCancel={() => setInviteToken(null)}
-              footer={<Button onClick={() => setInviteToken(null)}>我已复制</Button>}
+              onCancel={closeInvite}
+              footer={<Button onClick={closeInvite}>我已复制</Button>}
             >
-              <Typography.Text copyable={{ text: inviteToken }}>{inviteToken}</Typography.Text>
+              {inviteToken ? (
+                <Typography.Text copyable={{ text: inviteToken }}>
+                  {inviteToken}
+                </Typography.Text>
+              ) : (
+                <Typography.Text>
+                  令牌仅在创建后显示一次，请重新生成邀请。
+                </Typography.Text>
+              )}
             </Modal>
           )}
-          {(invites.data ?? []).map((invite) => (
-            <div key={invite.id} style={{ marginTop: 8 }}>
-              <Typography.Text>
-                {invite.role} · {invite.status === "pending" ? "待兑换" : `已兑换（${invite.redeemed_by?.username ?? ""}）`} ·
-                过期 {new Date(invite.expires_at).toLocaleDateString("zh-CN")}
-              </Typography.Text>
-              {invite.status === "pending" && (
-                <Button size="small" danger style={{ marginLeft: 8 }} onClick={() => void revoke(invite.id)}>
-                  撤销
-                </Button>
-              )}
-            </div>
-          ))}
         </Card>
       )}
-      {readOnly && <Typography.Text type="secondary">成员角色只读</Typography.Text>}
+      <Card title="邀请历史" size="small">
+        {(invites.data ?? []).map((invite) => (
+          <div key={invite.id} style={{ marginTop: 8 }}>
+            <Typography.Text>
+              {invite.role} ·{" "}
+              {invite.status === "pending"
+                ? "待兑换"
+                : `已兑换（${invite.redeemed_by?.username ?? ""}）`}{" "}
+              · 过期 {new Date(invite.expires_at).toLocaleDateString("zh-CN")}
+            </Typography.Text>
+            {canInviteMembers && invite.status === "pending" && (
+              <Button
+                disabled={busy}
+                size="small"
+                danger
+                style={{ marginLeft: 8 }}
+                onClick={() => void revoke(invite.id)}
+              >
+                撤销
+              </Button>
+            )}
+          </div>
+        ))}
+      </Card>
+      {readOnly && (
+        <Typography.Text type="secondary">成员角色只读</Typography.Text>
+      )}
     </div>
   );
 }

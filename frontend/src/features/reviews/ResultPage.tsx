@@ -1,255 +1,300 @@
-import { Button, Card, Collapse, Space, Spin, Typography } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import "./ResultPage.css";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Alert, Button, Card, Drawer, Spin, Tag, Typography } from "antd";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { apiGet, ApiError, apiText } from "../../api/client";
-import type { ReviewResult, TaskOut } from "../../api/types";
-import { verdictStyles } from "../../theme/tokens";
-import { useTheme } from "../../theme/context";
+import type {
+  FinalFinding,
+  ReviewResult,
+  TaskDetailOut,
+} from "../../api/types";
+import { AgentStrip } from "./AgentStrip";
 import { CodePanel } from "./CodePanel";
 import { DiffDrawer } from "./DiffDrawer";
+import { EvidenceRail } from "./EvidenceRail";
+import { VerdictSeal } from "./VerdictSeal";
 
-const DECISION_LABELS: Record<string, string> = {
-  merged: "已合并",
-  conflict_resolved: "已裁决",
-  dismissed: "已删除",
-  kept: "保留独立",
-  needs_review: "待复核",
+const agentLabels: Record<string, string> = {
+  security: "安全",
+  logic_boundary: "逻辑与边界",
+  performance: "性能",
+  conformance: "规范符合度",
 };
-
-const SEVERITY_LABELS: Record<string, string> = {
+const severityLabels: Record<string, string> = {
   critical: "CRITICAL",
   high: "HIGH",
   medium: "MEDIUM",
   low: "LOW",
 };
 
-/** 结果报告页：判定印章、Agent 条、最终问题、证据轨道、代码定位、diff 与下载。 */
-export function ResultPage() {
-  const { id } = useParams();
-  const { resolved } = useTheme();
-  const [diffOpen, setDiffOpen] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [selectedLine, setSelectedLine] = useState<number | null>(null);
+function sourceAgents(
+  finding: FinalFinding,
+  sourceMap: Map<string, string>,
+): string[] {
+  return [
+    ...new Set(
+      finding.source_ids.flatMap((id) => {
+        const agent = sourceMap.get(id);
+        return agent ? [agent] : [];
+      }),
+    ),
+  ];
+}
 
-  const taskQuery = useQuery({
-    queryKey: ["review-task", id],
-    queryFn: () => apiGet<TaskOut>(`/api/reviews/${id}`),
-    retry: false,
-  });
+export function ResultPage() {
+  const { id = "" } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const selectedFile = searchParams.get("file");
+  const line = Number(searchParams.get("line"));
+  const selectedLine = Number.isSafeInteger(line) && line > 0 ? line : null;
+  const selectedSide = searchParams.get("side") === "old" ? "old" : "new";
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloaded, setDownloaded] = useState(false);
+
   const resultQuery = useQuery({
-    queryKey: ["result", id],
+    queryKey: ["review-result", id],
     queryFn: () => apiGet<ReviewResult>(`/api/reviews/${id}/result`),
     retry: false,
   });
+  const taskQuery = useQuery({
+    queryKey: ["review-task", id],
+    queryFn: () => apiGet<TaskDetailOut>(`/api/reviews/${id}`),
+    retry: false,
+  });
+  const result = resultQuery.data;
+  const diffOpen = searchParams.get("diff") === "1";
+  const detailOpen = searchParams.get("detail") === "1";
 
-  if (resultQuery.isPending) {
-    return <Spin style={{ display: "block", margin: "60px auto" }} />;
+  function updatedSearch(updates: Record<string, string | null>) {
+    const next = new URLSearchParams(searchParams);
+    Object.entries(updates).forEach(([key, value]) =>
+      value === null ? next.delete(key) : next.set(key, value),
+    );
+    return next;
   }
-  if (resultQuery.isError) {
-    const detail = (resultQuery.error as ApiError).detail;
-    return (
-      <Typography.Text type="danger">
-        {detail ?? "评审结果尚未生成"}
-      </Typography.Text>
+  function updateSearch(updates: Record<string, string | null>) {
+    setSearchParams(updatedSearch(updates));
+  }
+  function locate(path: string, line: number, side: "old" | "new" = "new") {
+    updateSearch({
+      file: path,
+      line: String(line),
+      side: side === "new" ? null : side,
+    });
+  }
+  function locateFinding(finding: FinalFinding) {
+    locate(
+      finding.location.path,
+      finding.location.start_line,
+      finding.location.side,
     );
   }
-  const result = resultQuery.data;
-  const verdict = result.conclusion.verdict;
-  const verdictColor = verdictStyles[resolved][verdict === "red" ? "red" : verdict === "yellow" ? "yellow" : "green"];
-
-  const verdictTexts: Record<string, string> = {
-    red: "需要处理后才能合并",
-    yellow: "建议评估后合并",
-    green: "评审完整，无需处理",
-  };
-
   async function downloadReport() {
-    const report = await apiText(`/api/reviews/${id}/report.md`);
-    const blob = new Blob([report], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `review-${id}.md`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    setDownloadError(null);
+    setDownloaded(false);
+    setDownloading(true);
+    try {
+      const report = await queryClient.fetchQuery({
+        queryKey: ["review-report", id],
+        queryFn: () => apiText(`/api/reviews/${id}/report.md`),
+        staleTime: 0,
+        retry: false,
+      });
+      const url = URL.createObjectURL(
+        new Blob([report], { type: "text/markdown;charset=utf-8" }),
+      );
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `review-${id}.md`;
+        document.body.append(anchor);
+        try {
+          anchor.click();
+        } finally {
+          anchor.remove();
+        }
+        setDownloaded(true);
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+    } catch (error) {
+      setDownloadError(
+        (error as { detail?: string }).detail ?? "报告下载失败，请稍后重试。",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+  function openDrawer(key: "diff" | "detail", open: boolean) {
+    updateSearch({ [key]: open ? "1" : null });
   }
 
+  if (resultQuery.isPending)
+    return <Spin style={{ display: "block", margin: "60px auto" }} />;
+  if (resultQuery.isError || !result) {
+    const error = resultQuery.error as ApiError;
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={
+          error?.status === 404
+            ? "评审结果尚未生成"
+            : (error?.detail ?? "无法读取评审结果，请刷新重试。")
+        }
+      />
+    );
+  }
+  const snapshots = result.file_snapshots;
+  const sourceMap = new Map(
+    [...result.superseded_findings, ...result.raw_findings].map(
+      ({ id, agent }) => [id, agent],
+    ),
+  );
+  const decisionMap = new Map(
+    result.arbitration.map((decision) => [decision.id, decision]),
+  );
   return (
-    <div>
-      <div style={{ display: "flex", gap: 18, marginBottom: 18 }}>
-        <div
-          data-testid="verdict-seal"
-          style={{
-            flex: "none",
-            width: 92,
-            height: 92,
-            borderRadius: 10,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            border: `2px solid ${verdictColor.border}`,
-            background: verdictColor.background,
-            color: verdictColor.color,
-            transform: "rotate(-2deg)",
-          }}
-        >
-          <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: 4 }}>{verdict.toUpperCase()}</div>
-          <div style={{ fontSize: 11, color: "rgba(0,0,0,0.45)" }}>{verdictTexts[verdict]}</div>
-        </div>
-        <div style={{ flex: 1, paddingTop: 4 }}>
+    <main className="review-report">
+      <header className="review-report-header">
+        <VerdictSeal key={id} verdict={result.conclusion.verdict} />
+        <div className="review-report-heading">
           <Typography.Title level={4} style={{ marginTop: 0 }}>
-            评审报告
+            {taskQuery.data?.target_object_key ?? "评审报告"}
           </Typography.Title>
-          <Space wrap style={{ color: "rgba(0,0,0,0.45)", fontSize: 12.5 }}>
-            <span>{result.version}</span>
-            {taskQuery.data?.trigger && <span>触发：{taskQuery.data.trigger}</span>}
-            {taskQuery.data?.source && <span>来源：{taskQuery.data.source}</span>}
-            {taskQuery.data?.target_object_key && <span>{taskQuery.data.target_object_key}</span>}
+          <div className="review-report-meta">
+            <code>评审版本 {result.version}</code>
+            {taskQuery.data?.trigger && (
+              <span>触发：{taskQuery.data.trigger}</span>
+            )}
+            {taskQuery.data?.source && (
+              <span>来源：{taskQuery.data.source}</span>
+            )}
             <span>
-              覆盖 {result.coverage.succeeded.length} / {result.coverage.attempted.length} Agent
+              覆盖：{result.coverage.succeeded.length}/
+              {result.coverage.attempted.length} Agent
             </span>
             <span>
-              Token {result.usage.input_tokens.toLocaleString()} 入 /{" "}
+              Token：{result.usage.input_tokens.toLocaleString()} 入 /{" "}
               {result.usage.output_tokens.toLocaleString()} 出
             </span>
-            {result.reloads.length > 0 && <span>热更新 {result.reloads.length} 次</span>}
-          </Space>
-          <div style={{ marginTop: 12 }}>
-            <Space>
-              <Button type="primary" onClick={() => void downloadReport()}>
-                下载 Markdown 报告
-              </Button>
-              <Button onClick={() => setDiffOpen(true)}>查看 diff</Button>
-            </Space>
+            <span>热更新：{result.reloads.length} 次</span>
           </div>
+          <p>{result.conclusion.rationale}</p>
+          <div className="review-report-actions">
+            <Button
+              type="primary"
+              loading={downloading}
+              onClick={() => void downloadReport()}
+            >
+              下载 Markdown 报告
+            </Button>
+            <Button onClick={() => updateSearch({ diff: "1", detail: null })}>
+              查看 diff
+            </Button>
+            <Link
+              className="review-detail-link"
+              to={{ search: `?${updatedSearch({ detail: "1", diff: null })}` }}
+            >
+              任务详情
+            </Link>
+          </div>
+          {downloaded && (
+            <Typography.Text type="success">
+              已下载 Markdown 报告
+            </Typography.Text>
+          )}
+          {downloadError && (
+            <Typography.Text type="danger" role="alert">
+              {downloadError}
+            </Typography.Text>
+          )}
         </div>
-      </div>
+      </header>
 
-      <Space wrap style={{ marginBottom: 14 }}>
-        {result.coverage.attempted.map((agent) => (
-          <Card key={agent} size="small" style={{ minWidth: 140 }}>
-            <Typography.Text strong>{AGENT_LABELS[agent] ?? agent}</Typography.Text>
-            <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12 }}>
-              意见 {result.raw_findings.filter((f) => f.agent === agent).length} 条
-            </div>
-          </Card>
-        ))}
-      </Space>
-
-      <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
-        <div style={{ flex: 1.2, minWidth: 0 }}>
-          <Card title={`最终问题（${result.final_findings.length}）`}>
-            {result.final_findings.length === 0 && (
-              <Typography.Text type="secondary">未发现需要处理的问题。</Typography.Text>
-            )}
-            {result.final_findings.map((finding) => (
-              <div key={finding.id} style={{ marginBottom: 12 }}>
-                <Space size={8}>
+      <AgentStrip result={result} />
+      <div className="review-report-columns">
+        <Card title={`最终问题（${result.final_findings.length}）`}>
+          {result.final_findings.length === 0 && (
+            <Typography.Text type="secondary">
+              未发现需要处理的问题。
+            </Typography.Text>
+          )}
+          {result.final_findings.map((finding) => {
+            const agents = sourceAgents(finding, sourceMap);
+            const decisions = finding.decision_ids.flatMap(
+              (id) => decisionMap.get(id) ?? [],
+            );
+            return (
+              <article className="review-finding" key={finding.id}>
+                <div className="review-finding-title">
                   <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      padding: "1px 7px",
-                      borderRadius: 3,
-                      color: verdictColorText(finding.severity),
-                    }}
+                    className={`review-severity review-severity-${finding.severity}`}
                   >
-                    {SEVERITY_LABELS[finding.severity]}
+                    {severityLabels[finding.severity]}
                   </span>
-                  <Button
-                    type="link"
-                    style={{ height: "auto", padding: 0, fontWeight: 600, whiteSpace: "normal" }}
-                    onClick={() => {
-                      setSelectedFile(finding.location.path);
-                      setSelectedLine(finding.location.start_line);
-                    }}
-                  >
+                  <Button type="link" onClick={() => locateFinding(finding)}>
                     {finding.description}
                   </Button>
-                  <Typography.Text code>
-                    {finding.location.path}:{finding.location.start_line}
-                  </Typography.Text>
-                </Space>
-                <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12.5, marginTop: 2 }}>
-                  建议：{finding.suggestion}
                 </div>
-                <div style={{ fontSize: 11.5, color: "rgba(0,0,0,0.45)", marginTop: 6 }}>
-                  来源：{finding.source_ids.join(", ") || "无"}
+                <Button
+                  type="link"
+                  className="review-location"
+                  onClick={() => locateFinding(finding)}
+                >
+                  {finding.location.path}:{finding.location.start_line}–
+                  {finding.location.end_line}（
+                  {finding.location.side === "old" ? "旧侧" : "新侧"}）
+                </Button>
+                <p>建议：{finding.suggestion}</p>
+                <div
+                  className="review-source-chips review-finding-meta"
+                  aria-label="来源 Agent"
+                >
+                  来源 Agent：
+                  {agents.length
+                    ? agents.map((agent) => (
+                        <Tag key={agent}>{agentLabels[agent] ?? agent}</Tag>
+                      ))
+                    : "未知"}
                 </div>
-              </div>
-            ))}
-          </Card>
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <Card title="来源与仲裁" style={{ marginBottom: 14 }}>
-            {result.arbitration.length === 0 && (
-              <Typography.Text type="secondary">无仲裁记录——各 Agent 意见相互独立保留。</Typography.Text>
-            )}
-            {result.arbitration.map((decision) => (
-              <div key={decision.id} style={{ marginBottom: 10, paddingLeft: 14, position: "relative" }}>
-                <span
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    top: 8,
-                    width: 9,
-                    height: 9,
-                    borderRadius: "50%",
-                    background: decision.kind === "merged" || decision.kind === "conflict_resolved" ? "#2C4FC4" : "transparent",
-                    border: "2px solid #2C4FC4",
-                  }}
-                />
-                <Typography.Text strong>
-                  {DECISION_LABELS[decision.kind] ?? decision.kind}
-                </Typography.Text>
-                <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12 }}>
-                  处理：{decision.source_ids.join(", ")} — {decision.rationale}
+                <div className="review-finding-meta">
+                  仲裁依据：
+                  {decisions.map((decision) => decision.rationale).join("；") ||
+                    "无独立仲裁记录"}
                 </div>
-              </div>
-            ))}
-            {result.arbitration_failures.length > 0 && (
-              <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12 }}>
-                仲裁失败 {result.arbitration_failures.length} 条
-              </div>
-            )}
-            <Collapse
-              size="small"
-              items={[
-                {
-                  key: "raw",
-                  label: `原始意见（${result.raw_findings.length}）`,
-                  children: result.raw_findings.map((finding) => (
-                    <div key={finding.id} style={{ marginBottom: 8 }}>
-                      <Typography.Text strong>{AGENT_LABELS[finding.agent] ?? finding.agent}</Typography.Text>
-                      <Typography.Text code style={{ marginLeft: 8 }}>
-                        {finding.location.path}:{finding.location.start_line}
-                      </Typography.Text>
-                      <div>{finding.description}</div>
-                    </div>
-                  )),
-                },
-                {
-                  key: "superseded",
-                  label: `已作废意见（${result.superseded_findings.length}）`,
-                  children: result.superseded_findings.map((finding) => (
-                    <div key={finding.id} style={{ marginBottom: 8 }}>
-                      <Typography.Text>{AGENT_LABELS[finding.agent] ?? finding.agent}</Typography.Text>
-                      <div>{finding.description}</div>
-                    </div>
-                  )),
-                },
-              ]}
-            />
-          </Card>
+              </article>
+            );
+          })}
+        </Card>
+        <div className="review-report-secondary">
           <Card title="代码定位">
             <CodePanel
-              taskId={id ?? ""}
-              snapshots={result.file_snapshots}
-              onFileSelected={setSelectedFile}
+              taskId={id}
+              snapshots={snapshots}
               selected={selectedFile}
               selectedLine={selectedLine}
+              selectedSide={selectedSide}
+              onFileSelected={(path) =>
+                updateSearch({ file: path, line: null, side: null })
+              }
+            />
+          </Card>
+          <Card title="来源与仲裁">
+            <EvidenceRail
+              result={result}
+              expanded={(searchParams.get("evidence") ?? "")
+                .split(",")
+                .filter(Boolean)}
+              onExpandedChange={(keys) =>
+                updateSearch({ evidence: keys.length ? keys.join(",") : null })
+              }
+              onLocate={(location) =>
+                locate(location.path, location.start_line, location.side)
+              }
             />
           </Card>
         </div>
@@ -257,24 +302,76 @@ export function ResultPage() {
 
       <DiffDrawer
         open={diffOpen}
-        taskId={id ?? ""}
-        onClose={() => setDiffOpen(false)}
+        taskId={id}
+        onClose={() => openDrawer("diff", false)}
         truncated={result.input_truncated}
         ratio={result.input_ratio}
       />
-    </div>
+      <Drawer
+        title="任务详情"
+        open={detailOpen}
+        onClose={() => openDrawer("detail", false)}
+      >
+        {taskQuery.isPending && <Spin />}
+        {taskQuery.isError && (
+          <Alert
+            type="error"
+            showIcon
+            title={
+              (taskQuery.error as { detail?: string }).detail ??
+              "任务详情读取失败，请重试。"
+            }
+          />
+        )}
+        {taskQuery.data && (
+          <dl className="review-task-details">
+            <dt>任务 ID</dt>
+            <dd>
+              <code>{taskQuery.data.task_id}</code>
+            </dd>
+            <dt>状态</dt>
+            <dd>{taskQuery.data.state}</dd>
+            <dt>触发方式</dt>
+            <dd>{taskQuery.data.trigger}</dd>
+            <dt>来源</dt>
+            <dd>{taskQuery.data.source}</dd>
+            <dt>发起人</dt>
+            <dd>
+              <code>{taskQuery.data.requested_by ?? "系统"}</code>
+            </dd>
+            <dt>目标</dt>
+            <dd>{taskQuery.data.target_object_key}</dd>
+            <dt>版本</dt>
+            <dd>
+              <code>{taskQuery.data.target_version}</code>
+            </dd>
+            <dt>项目</dt>
+            <dd>
+              {taskQuery.data.project_id ? (
+                <Link to={`/projects/${taskQuery.data.project_id}`}>
+                  {taskQuery.data.project_id}
+                </Link>
+              ) : (
+                "快速评审"
+              )}
+            </dd>
+            <dt>创建时间</dt>
+            <dd>{taskQuery.data.created_at ?? "未记录"}</dd>
+            <dt>开始时间</dt>
+            <dd>{taskQuery.data.started_at ?? "未开始"}</dd>
+            <dt>结束时间</dt>
+            <dd>{taskQuery.data.ended_at ?? "未结束"}</dd>
+            <dt>目标类型</dt>
+            <dd>{taskQuery.data.target_kind}</dd>
+            <dt>配置快照</dt>
+            <dd>
+              <pre>
+                {JSON.stringify(taskQuery.data.config_snapshot, null, 2)}
+              </pre>
+            </dd>
+          </dl>
+        )}
+      </Drawer>
+    </main>
   );
 }
-
-function verdictColorText(severity: string): string {
-  if (severity === "critical" || severity === "high") return "#C0392B";
-  if (severity === "medium") return "#B7791F";
-  return "rgba(0,0,0,0.45)";
-}
-
-const AGENT_LABELS: Record<string, string> = {
-  security: "安全",
-  logic_boundary: "逻辑与边界",
-  performance: "性能",
-  conformance: "规范符合度",
-};

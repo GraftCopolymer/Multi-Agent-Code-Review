@@ -34,6 +34,15 @@ describe("api client", () => {
     expect(init.method).toBe("GET");
   });
 
+  it("notifies the app when the session token changes", () => {
+    const listener = vi.fn();
+    window.addEventListener("review:token-changed", listener);
+    setToken("new-token");
+    expect(listener).toHaveBeenCalledOnce();
+    setToken(null);
+    window.removeEventListener("review:token-changed", listener);
+  });
+
   it("posts json body with content type", async () => {
     const fetchMock = mockFetch(200, { task_id: "t1" });
     await apiPost("/api/quick-reviews", { snippet: "A = 1" });

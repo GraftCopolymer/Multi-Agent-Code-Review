@@ -117,6 +117,7 @@ function QuickReviewDrawer({
   onSubmitted: (taskId: string) => void;
 }) {
   const [snippet, setSnippet] = useState("");
+  const [prompts, setPrompts] = useState<Record<string, string>>({});
   const [uploadIds, setUploadIds] = useState<string[]>([]);
   const [files, setFiles] = useState<{ uid: string; name: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +136,8 @@ function QuickReviewDrawer({
       const payload: Record<string, unknown> = {};
       if (snippet.trim()) payload.snippet = snippet;
       if (uploadIds.length > 0) payload.upload_ids = uploadIds;
+      const overrides = Object.fromEntries(Object.entries(prompts).filter(([, value]) => value.trim()));
+      if (Object.keys(overrides).length) payload.prompt_overrides = overrides;
       const task = await apiPost<{ task_id: string }>("/api/quick-reviews", payload);
       onSubmitted(task.task_id);
     } catch (exc) {
@@ -144,13 +147,24 @@ function QuickReviewDrawer({
     }
   }
 
-  async function upload(options: { file: unknown; onSuccess?: (result?: unknown) => void }) {
-    const formData = new FormData();
-    formData.append("file", options.file as File);
-    const ref = await apiPost<{ upload_id: string; filename: string }>("/api/uploads", formData);
-    setUploadIds((current) => [...current, ref.upload_id]);
-    setFiles((current) => [...current, { uid: ref.upload_id, name: ref.filename }]);
-    options.onSuccess?.(ref);
+  async function upload(options: {
+    file: unknown;
+    onSuccess?: (result?: unknown) => void;
+    onError?: (error: Error) => void;
+  }) {
+    try {
+      setError(null);
+      const formData = new FormData();
+      formData.append("file", options.file as File);
+      const ref = await apiPost<{ upload_id: string; filename: string }>("/api/uploads", formData);
+      setUploadIds((current) => [...current, ref.upload_id]);
+      setFiles((current) => [...current, { uid: ref.upload_id, name: ref.filename }]);
+      options.onSuccess?.(ref);
+    } catch (exc) {
+      const error = exc instanceof Error ? exc : new Error("上传失败，请重试");
+      setError(`上传失败，${error.message}。可重新选择文件重试。`);
+      options.onError?.(error);
+    }
   }
 
   return (
@@ -158,7 +172,7 @@ function QuickReviewDrawer({
       title="快速评审"
       open={open}
       onClose={onClose}
-      width={520}
+      size={520}
       destroyOnHidden
     >
       <Input.TextArea
@@ -172,6 +186,7 @@ function QuickReviewDrawer({
           void upload({
             file: options.file,
             onSuccess: (result) => options.onSuccess?.(result),
+            onError: options.onError,
           });
         }}
         fileList={files as never}
@@ -183,6 +198,12 @@ function QuickReviewDrawer({
       >
         <Button>上传文件</Button>
       </Upload>
+      <details style={{ marginTop: 12 }}>
+        <summary>临时提示词（可选）</summary>
+        {Object.entries({ security: "安全", logic_boundary: "逻辑与边界", performance: "性能", conformance: "规范符合度" }).map(([agent, label]) => (
+          <Input.TextArea key={agent} aria-label={`${label} 临时提示词`} value={prompts[agent] ?? ""} onChange={(event) => setPrompts({ ...prompts, [agent]: event.target.value })} />
+        ))}
+      </details>
       {error && (
         <Typography.Text type="danger" style={{ display: "block", marginTop: 10 }}>
           {error}

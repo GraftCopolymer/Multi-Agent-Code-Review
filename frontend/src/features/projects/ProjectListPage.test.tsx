@@ -95,6 +95,17 @@ describe("ProjectListPage", () => {
     });
   });
 
+  it("debounces project keywords into the shared URL", async () => {
+    const user = userEvent.setup();
+    renderList();
+    const search = await screen.findByPlaceholderText(/搜索项目名/);
+    await user.type(search, "网关");
+    await waitFor(() => {
+      expect(screen.queryByText("支付服务")).not.toBeInTheDocument();
+      expect(screen.getByText("网关服务")).toBeInTheDocument();
+    }, { timeout: 1000 });
+  });
+
   it("opens the create dialog from query and creates a project", async () => {
     apiPost.mockResolvedValue({ id: "p3", name: "新项目", role: "owner", created_at: "x" });
     renderList("/projects?create=1");

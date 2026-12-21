@@ -127,16 +127,25 @@ export function LoginPage() {
         onFinish={(values: { email: string; code: string; new_password: string }) =>
           run(async () => {
             await apiPost("/api/auth/password/reset", values);
-            setNotice("密码已重置，请用新密码登录");
             switchMode("login");
+            setNotice("密码已重置，请用新密码登录");
           })
         }
       >
         <Form.Item name="email" rules={[{ required: true, message: "请输入邮箱" }]}>
           <Input placeholder="邮箱" autoComplete="email" />
         </Form.Item>
-        <Form.Item name="code" rules={[{ required: true, message: "请输入邮箱验证码" }]}>
-          <Input placeholder="验证码" />
+        <Form.Item name="code" rules={[{ required: true, message: "请输入邮箱验证码" }]} extra={
+          <Button type="link" onClick={(event) => {
+            const email = event.currentTarget.closest("form")?.querySelector<HTMLInputElement>('input[autocomplete="email"]')?.value;
+            if (!email) { setError("先填写邮箱再获取验证码"); return; }
+            void run(async () => {
+              await apiPost("/api/auth/codes", { email, purpose: "reset" });
+              setNotice("验证码已发送，请查收邮箱");
+            });
+          }}>获取重置验证码</Button>
+        }>
+          <Input placeholder="验证码" autoComplete="one-time-code" />
         </Form.Item>
         <Form.Item name="new_password" rules={[{ required: true, min: 8, message: "密码至少 8 位" }]}>
           <Input.Password placeholder="新密码" autoComplete="new-password" />

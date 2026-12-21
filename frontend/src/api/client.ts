@@ -22,6 +22,7 @@ export function setToken(token: string | null): void {
   } else {
     localStorage.setItem(TOKEN_KEY, token);
   }
+  window.dispatchEvent(new Event("review:token-changed"));
 }
 
 export interface QueryParams {
@@ -64,7 +65,7 @@ function serializeBody(body: unknown): BodyInit | undefined {
   return JSON.stringify(body);
 }
 
-function handleUnauthorized(): never {
+export function handleUnauthorized(): never {
   setToken(null);
   const next = encodeURIComponent(
     `${window.location.pathname}${window.location.search}`,

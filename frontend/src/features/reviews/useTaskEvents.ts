@@ -1,6 +1,6 @@
 import { createParser } from "eventsource-parser";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getToken } from "../../api/client";
+import { getToken, handleUnauthorized } from "../../api/client";
 
 const TERMINAL_EVENTS = ["completed", "partial", "failed", "cancelled"];
 
@@ -29,10 +29,8 @@ export function useTaskEvents(taskId: string): TaskEventState {
   const [status, setStatus] = useState<TaskEventState["status"]>("connecting");
   const [agentStatus, setAgentStatus] = useState<Record<string, string>>({});
   const [attempt, setAttempt] = useState(0);
-  const attemptRef = useRef(attempt);
   const seenSeq = useRef(new Set<number>());
   const activeTask = useRef(taskId);
-  attemptRef.current = attempt;
 
   const retry = useCallback(() => {
     setAttempt((current) => current + 1);
@@ -47,6 +45,7 @@ export function useTaskEvents(taskId: string): TaskEventState {
     }
     const controller = new AbortController();
     let cancelled = false;
+    let terminal = false;
     async function stream() {
       setStatus("connecting");
       try {
@@ -55,16 +54,17 @@ export function useTaskEvents(taskId: string): TaskEventState {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           signal: controller.signal,
         });
+        if (cancelled) return;
+        if (response.status === 401) handleUnauthorized();
         if (!response.ok || !response.body) {
           throw new Error(`SSE ${response.status}`);
         }
-        if (cancelled) return;
         setStatus("open");
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         const parser = createParser({
           onEvent(message) {
-            if (cancelled) return;
+            if (cancelled || terminal) return;
             try {
               const messageData = JSON.parse(message.data) as Record<string, unknown>;
               const payload =
@@ -94,27 +94,22 @@ export function useTaskEvents(taskId: string): TaskEventState {
                 }
               }
               if (TERMINAL_EVENTS.includes(record.event)) {
-                setStatus("done");
-                controller.abort();
+                terminal = true;
               }
             } catch {
               // 单条消息损坏不影响后续
             }
           },
         });
-        for (;;) {
+        while (!terminal && !cancelled) {
           const { done, value } = await reader.read();
           if (done || cancelled) break;
           parser.feed(decoder.decode(value, { stream: true }));
         }
-        if (!cancelled) {
-          setStatus("done");
-        }
-      } catch (exc) {
-        if (!cancelled) {
-          setStatus("error");
-          void exc;
-        }
+        if (terminal) await reader.cancel();
+        if (!cancelled) setStatus(terminal ? "done" : "error");
+      } catch {
+        if (!cancelled) setStatus(terminal ? "done" : "error");
       }
     }
     void stream();

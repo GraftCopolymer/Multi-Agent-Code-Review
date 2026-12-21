@@ -1,6 +1,7 @@
-import { Button, Card, Typography } from "antd";
+import { Alert, Button, Card, Modal, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { apiDelete, apiGet, apiPost } from "../../../api/client";
 
 interface Delivery {
@@ -15,68 +16,139 @@ interface Delivery {
 }
 
 /** Webhook：启用状态、secret 生成（明文一次）、停用与投递记录。 */
-export function WebhookSection({ projectId, readOnly = false }: { projectId: string; readOnly?: boolean }) {
+export function WebhookSection({
+  projectId,
+  readOnly = false,
+}: {
+  projectId: string;
+  readOnly?: boolean;
+}) {
   const queryClient = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const [busy, setBusy] = useState(false);
+  function closeSecret() {
+    setSecret(null);
+    const next = new URLSearchParams(params);
+    next.delete("secret");
+    setParams(next);
+  }
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const secretOpen = params.get("secret") === "1" && !readOnly;
+  useEffect(() => {
+    if (!secretOpen) setSecret(null);
+  }, [secretOpen]);
+
   const info = useQuery({
     queryKey: ["webhook", projectId],
-    queryFn: () => apiGet<{ enabled: boolean; callback_path: string }>(`/api/projects/${projectId}/webhook`),
+    queryFn: () =>
+      apiGet<{ enabled: boolean; callback_path: string }>(
+        `/api/projects/${projectId}/webhook`,
+      ),
   });
 
   const deliveries = useQuery({
     queryKey: ["deliveries", projectId],
-    queryFn: () => apiGet<Delivery[]>(`/api/projects/${projectId}/webhook/deliveries`),
-    enabled: info.data?.enabled === true,
+    queryFn: () =>
+      apiGet<Delivery[]>(`/api/projects/${projectId}/webhook/deliveries`),
   });
 
   async function rotate() {
+    setBusy(true);
+    setError(null);
     try {
-      const created = await apiPost<{ secret: string }>(`/api/projects/${projectId}/webhook/secret`);
+      const created = await apiPost<{ secret: string }>(
+        `/api/projects/${projectId}/webhook/secret`,
+      );
       setSecret(created.secret);
+      const next = new URLSearchParams(params);
+      next.set("secret", "1");
+      setParams(next);
       void queryClient.invalidateQueries({ queryKey: ["webhook", projectId] });
     } catch (exc) {
       const detail = (exc as { detail?: string })?.detail;
       setError(typeof detail === "string" && detail ? detail : "生成失败");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function disable() {
-    await apiDelete(`/api/projects/${projectId}/webhook/secret`);
-    void queryClient.invalidateQueries({ queryKey: ["webhook", projectId] });
+    setBusy(true);
+    setError(null);
+    try {
+      await apiDelete(`/api/projects/${projectId}/webhook/secret`);
+      void queryClient.invalidateQueries({ queryKey: ["webhook", projectId] });
+      closeSecret();
+    } catch (exc) {
+      setError((exc as { detail?: string })?.detail || "停用失败");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <div style={{ maxWidth: 560 }}>
+      {(info.isPending || deliveries.isPending) && (
+        <Typography.Text>加载中…</Typography.Text>
+      )}
+      {(info.error || deliveries.error) && (
+        <Alert
+          type="error"
+          title={info.error?.message || deliveries.error?.message}
+        />
+      )}
       <Card size="small" style={{ marginBottom: 12 }}>
         <Typography.Text>
           Webhook {info.data?.enabled ? "已启用" : "未启用"}
-          {info.data?.enabled && (
+          {info.data && (
             <Typography.Text code style={{ marginLeft: 10 }}>
               {`${window.location.origin}${info.data.callback_path}`}
             </Typography.Text>
           )}
         </Typography.Text>
         <div style={{ marginTop: 8 }}>
-          {!readOnly && <Button onClick={() => void rotate()}>生成 / 重置 Secret</Button>}
+          {!readOnly && (
+            <Button loading={busy} onClick={() => void rotate()}>
+              生成 / 重置 Secret
+            </Button>
+          )}
           {!readOnly && info.data?.enabled && (
-            <Button danger style={{ marginLeft: 10 }} onClick={() => void disable()}>
+            <Button
+              disabled={busy}
+              danger
+              style={{ marginLeft: 10 }}
+              onClick={() => void disable()}
+            >
               停用
             </Button>
           )}
-          {readOnly && <Typography.Text type="secondary">只读访问</Typography.Text>}
+          {readOnly && (
+            <Typography.Text type="secondary">只读访问</Typography.Text>
+          )}
         </div>
-        {secret && (
-          <Card size="small" style={{ marginTop: 10, background: "#FFFBE6" }}>
-            <Typography.Text strong style={{ display: "block", marginBottom: 4 }}>
-              Secret（仅显示一次，请立即复制）：
-            </Typography.Text>
-            <Typography.Text copyable={{ text: secret }}>{secret}</Typography.Text>
-          </Card>
+        {secretOpen && (
+          <Modal
+            open
+            title="Secret（仅显示一次，请立即复制）"
+            onCancel={closeSecret}
+            footer={<Button onClick={closeSecret}>我已复制</Button>}
+          >
+            {secret ? (
+              <Typography.Text copyable={{ text: secret }}>
+                {secret}
+              </Typography.Text>
+            ) : (
+              <Typography.Text>Secret 已关闭，请重新生成。</Typography.Text>
+            )}
+          </Modal>
         )}
         {error && (
-          <Typography.Text type="danger" style={{ display: "block", marginTop: 8 }}>
+          <Typography.Text
+            type="danger"
+            style={{ display: "block", marginTop: 8 }}
+          >
             {error}
           </Typography.Text>
         )}
@@ -89,11 +161,22 @@ export function WebhookSection({ projectId, readOnly = false }: { projectId: str
           (deliveries.data ?? []).map((delivery) => (
             <div key={delivery.id} style={{ marginBottom: 6 }}>
               <Typography.Text>
-                PR #{delivery.pr_number} · {delivery.head_sha.slice(0, 8)} · {delivery.action}
+                PR #{delivery.pr_number} · {delivery.head_sha.slice(0, 8)} ·{" "}
+                {delivery.action}
               </Typography.Text>
-              <Typography.Text type={delivery.status === "accepted" ? "success" : "secondary"} style={{ marginLeft: 8 }}>
+              <Tag
+                color={
+                  delivery.status === "accepted"
+                    ? "success"
+                    : delivery.status.includes("error") ||
+                        delivery.status === "failed"
+                      ? "error"
+                      : "default"
+                }
+                style={{ marginLeft: 8 }}
+              >
                 {delivery.status}
-              </Typography.Text>
+              </Tag>
             </div>
           ))
         )}
