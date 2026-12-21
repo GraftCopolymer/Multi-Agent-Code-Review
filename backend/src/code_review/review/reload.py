@@ -269,9 +269,22 @@ class ReloadSession:
                 await self._cond.wait()
 
     async def finish(self) -> None:
+        """关闭会话：在途 fetch 的 head 记为 skipped（不静默丢失），并等待后台任务收敛。
+
+        等待有界（不阻塞 worker 终态清理）；超时的后台任务随后自行退出（closed
+        已置位，所有锁路径短路），不产生额外状态变更。
+        """
         async with self._cond:
             self._closed = True
+            if self._fetching is not None:
+                self._overflow = self._fetching
             self._cond.notify_all()
+        task = self._fetch_task
+        if task is not None and not task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                task.cancel()
 
     def _effective_head(self) -> str:
         return self._applied_head or self._initial_head

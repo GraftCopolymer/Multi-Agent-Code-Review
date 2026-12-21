@@ -331,13 +331,14 @@ async def test_running_webhook_task_absorbs_new_head_end_to_end(
         assert absorbed.json()["task_id"] == str(task_id)
 
         # fetch/switch 分离落地：应用后每个 Agent 有自己的 worktree（验收 1/2）
-        wt = tmp_path / "runtime" / "repos" / str(task_id) / "wt-security"
+        # 轮询到检出文件本身（checkout 完成），避免撞上目录创建的中间态
+        wt_file = tmp_path / "runtime" / "repos" / str(task_id) / "wt-security" / "src" / "app.py"
         for _ in range(200):
-            if wt.exists():
+            if wt_file.exists():
                 break
             await asyncio.sleep(0.05)
-        assert wt.exists(), "per-agent worktree 未创建"
-        assert (wt / "src" / "app.py").read_text(encoding="utf-8").startswith("MARK_A")
+        assert wt_file.exists(), "per-agent worktree 未创建"
+        assert wt_file.read_text(encoding="utf-8").startswith("MARK_A")
 
         release.set()
         await asyncio.wait_for(run_task, timeout=60)
