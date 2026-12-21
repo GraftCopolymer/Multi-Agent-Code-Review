@@ -10,12 +10,14 @@ from typing import Any
 import structlog
 
 from code_review.ingestion.diff import parse_diff, truncate_diff
-from code_review.ingestion.github import parse_pr_url, snapshot_from_diff
+from code_review.ingestion.github import snapshot_from_diff
 from code_review.ingestion.repository import (
     RepositoryCheckout,
-    cleanup_repository,
+    add_worktree,
+    cleanup_workspace,
     diff_between,
-    prepare_repository,
+    fetch_commit,
+    switch_worktree,
 )
 from code_review.knowledge.store import RuleStore
 from code_review.parsing.context import build_context
@@ -24,7 +26,15 @@ from code_review.persistence.results import ResultStore, ResultWriteError
 from code_review.persistence.tasks import TaskState, TaskStore
 from code_review.review.contracts import ReviewConfig
 from code_review.review.engine import ReviewEngine
-from code_review.review.reload import PreparedReload, ReloadSession, render_reload_notice
+from code_review.review.reload import (
+    FetchFn,
+    PreparedReload,
+    ProviderFn,
+    ReloadSession,
+    SwitchFn,
+    render_reload_notice,
+    summarize_changed_files,
+)
 from code_review.review.service import CancelRegistry, ReviewService
 
 logger = structlog.get_logger()
@@ -97,8 +107,9 @@ class ReviewWorker:
         if engine is None:
             raise RuntimeError("评审引擎未配置")
         self._cancels.register(task_id)
-        # 热更新会话期间的最新检出；初始检出在首次应用时释放
+        # blobless 主检出即共享对象库：fetch 只追加对象，Agent 各自切换 worktree
         checkout_holder: dict[str, RepositoryCheckout | None] = {"current": None}
+        workspace = self._checkout_root / str(task_id)
         session: ReloadSession | None = None
         final_state: str | None = None
         try:
@@ -126,11 +137,17 @@ class ReviewWorker:
                 and task.project_id is not None
                 and snapshot.source == "github_pr"
                 and self._reloads is not None
+                and checkout is not None
             ):
+                fetcher, switcher, provider = self._reload_factories(
+                    task, snapshot, config, checkout_holder, workspace
+                )
                 session = ReloadSession(
                     slot=self._reloads.register(task_id),
                     max_reloads=self._hot_reload_limit,
-                    applier=self._reload_applier(task, snapshot, config, checkout_holder),
+                    fetcher=fetcher,
+                    switcher=switcher,
+                    provider=provider,
                     initial_head=snapshot.version,
                     on_applied=self._reload_trace(task),
                 )
@@ -188,9 +205,8 @@ class ReviewWorker:
                 await session.finish()
             if self._reloads is not None:
                 self._reloads.release(task_id)
-            current = checkout_holder.get("current")
-            if current is not None:
-                cleanup_repository(current)
+            # 整个工作区清理：主检出与全部 per-agent worktree 一并移除
+            cleanup_workspace(workspace)
             self._cancels.release(task_id)
         if (
             session is not None
@@ -202,34 +218,53 @@ class ReviewWorker:
             if overflow is not None:
                 await self._followup(task, overflow)
 
-    def _reload_applier(
+    def _reload_factories(
         self,
         task: Any,
         snapshot: Any,
         config: ReviewConfig,
         checkout_holder: dict[str, RepositoryCheckout | None],
-    ) -> Any:
-        """热更新应用：检出新 head、计算增量 diff、组装通知并释放旧检出。"""
+        workspace: Path,
+    ) -> tuple[FetchFn, SwitchFn, ProviderFn]:
+        """热更新三段工厂：后台 fetch / 共享材料构建 / per-agent worktree 提供。
 
-        async def applier(*, from_head: str, to_head: str) -> PreparedReload:
-            ref = parse_pr_url(task.target.object_key)
-            remote = f"{self._remote_base}/{ref.owner}/{ref.repo}.git"
+        fetch 只向主检出对象库追加对象（对在跑 Agent 无害）；switch 在对象已
+        本地后构建参考检出材料并计算端点累积 diff；provider 为各 Agent 惰性
+        创建/切换自己的 worktree（互不干扰）。凭证只经子进程环境注入。
+        """
+        reference: dict[str, RepositoryCheckout | None] = {"current": None}
+        agent_trees: dict[str, RepositoryCheckout] = {}
+
+        def _main() -> RepositoryCheckout:
+            main = checkout_holder.get("current")
+            assert main is not None
+            return main
+
+        async def fetcher(to_head: str) -> None:
             token = await self._service.repository_token(task.project_id)
-            merge_base = snapshot.merge_base_sha
-            new_checkout = await prepare_repository(
-                remote,
-                commit=to_head,
-                fetch_ref=to_head,
-                workspace=self._checkout_root / str(task.id),
-                token=token,
-                base_ref=merge_base,
-                merge_base=merge_base,
+            await fetch_commit(
+                _main(), commit=to_head, base_ref=snapshot.merge_base_sha, token=token
             )
-            incremental = await diff_between(new_checkout, from_head, to_head)
+
+        async def switcher(*, from_head: str, to_head: str) -> PreparedReload:
+            token = await self._service.repository_token(task.project_id)
+            main = _main()
+            current = reference.get("current")
+            if current is None:
+                ref = await add_worktree(
+                    main, name="reference", commit=to_head, workspace=workspace, token=token
+                )
+            else:
+                ref = await switch_worktree(current, commit=to_head, token=token)
+            full_diff = await diff_between(ref, snapshot.merge_base_sha, to_head)
+            ref = RepositoryCheckout(
+                root=ref.root, commit=to_head, merge_base=snapshot.merge_base_sha, diff=full_diff
+            )
+            reference["current"] = ref
             new_snapshot = snapshot_from_diff(
                 source=snapshot.source,
                 version=to_head,
-                checkout=new_checkout,
+                checkout=ref,
                 merge_base_sha=snapshot.merge_base_sha,
                 declared_changed_files=snapshot.declared_changed_files,
             )
@@ -239,29 +274,43 @@ class ReviewWorker:
                 max_context_bytes=config.max_context_bytes,
                 context_level=config.context_level,
             )
+            incremental = await diff_between(ref, from_head, to_head)
             budgeted, truncated = truncate_diff(
                 incremental,
                 max_bytes=config.max_input_bytes,
                 context_lines=config.input_context_lines,
             )
-            changed_paths = tuple(changed.path for changed in parse_diff(incremental))
-            previous = checkout_holder["current"]
-            if previous is not None:
-                cleanup_repository(previous)
-            checkout_holder["current"] = new_checkout
+            changed = parse_diff(incremental)
             notice = render_reload_notice(
-                from_head=from_head, to_head=to_head, diff_text=budgeted, truncated=truncated
+                from_head=from_head,
+                to_head=to_head,
+                diff_text=budgeted,
+                truncated=truncated,
+                file_summary=summarize_changed_files(changed),
             )
             return PreparedReload(
                 snapshot=new_snapshot,
                 context=context,
                 notice=notice,
                 from_head=from_head,
-                checkout=new_checkout,
-                changed_paths=changed_paths,
+                checkout=ref,
+                changed_paths=tuple(changed.path for changed in changed),
             )
 
-        return applier
+        async def provider(key: str, to_head: str) -> RepositoryCheckout:
+            token = await self._service.repository_token(task.project_id)
+            main = _main()
+            existing = agent_trees.get(key)
+            if existing is None:
+                worktree = await add_worktree(
+                    main, name=key, commit=to_head, workspace=workspace, token=token
+                )
+            else:
+                worktree = await switch_worktree(existing, commit=to_head, token=token)
+            agent_trees[key] = worktree
+            return worktree
+
+        return fetcher, switcher, provider
 
     def _reload_trace(self, task: Any) -> Callable[[str, str], Awaitable[None]]:
         """应用成功后的追溯记录：更新任务评审版本并追加事件。"""

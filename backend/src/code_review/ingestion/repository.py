@@ -129,5 +129,98 @@ async def diff_between(checkout: RepositoryCheckout, base: str, head: str) -> st
     )
 
 
+async def fetch_commit(
+    checkout: RepositoryCheckout,
+    *,
+    commit: str,
+    base_ref: str | None = None,
+    token: str | None = None,
+) -> None:
+    """把远端新提交取入本地对象库（append-only，不触碰任何工作树）。
+
+    提供 base_ref 时按 PR 模式无 blob 抓取 base 与 head 引用；否则浅抓取该提交。
+    取回后核对新提交确实在本地（refs/pr-review/head 或 FETCH_HEAD 与 commit 一致）。
+    """
+    env = _auth_env(token)
+    if base_ref is None:
+        await _run_git(
+            ["fetch", "--depth", "1", "origin", commit], cwd=checkout.root, extra_env=env
+        )
+        resolved = await _run_git(["rev-parse", "FETCH_HEAD"], cwd=checkout.root)
+    else:
+        await _run_git(
+            [
+                "fetch",
+                "--filter=blob:none",
+                "origin",
+                f"+{base_ref}:refs/pr-review/base",
+                f"+{commit}:refs/pr-review/head",
+            ],
+            cwd=checkout.root,
+            extra_env=env,
+        )
+        resolved = await _run_git(["rev-parse", "refs/pr-review/head"], cwd=checkout.root)
+    if resolved != commit:
+        raise RepositoryPrepareError(
+            f"取回的提交 {resolved[:12]} 与目标版本 {commit[:12]} 不一致"
+        )
+
+
+async def add_worktree(
+    checkout: RepositoryCheckout,
+    *,
+    name: str,
+    commit: str,
+    workspace: Path,
+    token: str | None = None,
+) -> RepositoryCheckout:
+    """在主检出对象库上为单个 Agent 创建独立 worktree 并检出 pinned 提交。
+
+    worktree 共享主库对象；blobless 检出按需经 promisor 远端补齐 blob，凭证只经
+    子进程环境注入。Agent 首次切版本时调用（惰性创建），此后各树互不干扰。
+    """
+    root = workspace / f"wt-{name}"
+    env = _auth_env(token)
+    await _run_git(
+        ["worktree", "add", "--detach", str(root), commit],
+        cwd=checkout.root,
+        extra_env=env,
+    )
+    head = await _run_git(["rev-parse", "HEAD"], cwd=root)
+    if head != commit:
+        shutil.rmtree(root, ignore_errors=True)
+        raise RepositoryPrepareError(
+            f"worktree 检出的提交 {head[:12]} 与评审版本 {commit[:12]} 不一致"
+        )
+    logger.info("worktree_added", name=name, commit=commit, root=str(root))
+    return RepositoryCheckout(root=root, commit=commit, merge_base=checkout.merge_base)
+
+
+async def switch_worktree(
+    worktree: RepositoryCheckout,
+    *,
+    commit: str,
+    token: str | None = None,
+) -> RepositoryCheckout:
+    """把 Agent 自己的 worktree 切到新提交：对象已在本地后的瞬时本地操作。"""
+    env = _auth_env(token)
+    await _run_git(
+        ["checkout", "-q", "--detach", commit], cwd=worktree.root, extra_env=env
+    )
+    head = await _run_git(["rev-parse", "HEAD"], cwd=worktree.root)
+    if head != commit:
+        raise RepositoryPrepareError(
+            f"worktree 检出的提交 {head[:12]} 与评审版本 {commit[:12]} 不一致"
+        )
+    return RepositoryCheckout(
+        root=worktree.root, commit=commit, merge_base=worktree.merge_base
+    )
+
+
+def cleanup_workspace(root: Path) -> None:
+    """清理整个任务工作区：主检出与全部 worktree 一并移除，防泄漏吃磁盘。"""
+    shutil.rmtree(root, ignore_errors=True)
+
+
 def cleanup_repository(checkout: RepositoryCheckout) -> None:
     shutil.rmtree(checkout.root, ignore_errors=True)

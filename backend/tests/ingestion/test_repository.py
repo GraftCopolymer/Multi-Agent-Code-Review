@@ -6,8 +6,12 @@ import pytest
 from code_review.ingestion.diff import parse_diff
 from code_review.ingestion.repository import (
     RepositoryPrepareError,
+    add_worktree,
     cleanup_repository,
+    cleanup_workspace,
+    fetch_commit,
     prepare_repository,
+    switch_worktree,
 )
 
 
@@ -200,3 +204,117 @@ async def test_prepare_pr_mode_rejects_unknown_merge_base(tmp_path: Path) -> Non
         )
 
     assert not (workspace / f"repo-{head[:12]}").exists()
+
+
+async def test_fetch_commit_appends_objects_without_touching_worktree(tmp_path: Path) -> None:
+    """fetch 只向本地对象库追加对象：在跑 Agent 的工作树视图保持不变。"""
+    origin, first, second = _origin(tmp_path)
+    checkout = await prepare_repository(
+        str(origin), commit=first, fetch_ref=first, workspace=tmp_path / "repos"
+    )
+    # 模拟 Agent 已在工作树上留下视图状态
+    (checkout.root / "agent-note.txt").write_text("in-flight view", encoding="utf-8")
+
+    await fetch_commit(checkout, commit=second)
+
+    assert (checkout.root / "agent-note.txt").read_text(encoding="utf-8") == "in-flight view"
+    assert (checkout.root / "app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    # 新对象已在本地：FETCH_HEAD 可解析到 second
+    head = _git(checkout.root, "rev-parse", "FETCH_HEAD")
+    assert head == second
+
+
+async def test_fetch_commit_pr_mode_pins_base_and_head(tmp_path: Path) -> None:
+    origin, base, head = _pr_origin(tmp_path)
+    checkout = await prepare_repository(
+        str(origin), commit=base, fetch_ref="main", workspace=tmp_path / "repos"
+    )
+
+    await fetch_commit(checkout, commit=head, base_ref=base)
+
+    assert _git(checkout.root, "rev-parse", "refs/pr-review/head") == head
+    assert _git(checkout.root, "rev-parse", "refs/pr-review/base") == base
+
+
+async def test_fetch_commit_rejects_unknown_commit(tmp_path: Path) -> None:
+    origin, first, _ = _origin(tmp_path)
+    checkout = await prepare_repository(
+        str(origin), commit=first, fetch_ref=first, workspace=tmp_path / "repos"
+    )
+
+    with pytest.raises(RepositoryPrepareError, match="fetch"):
+        await fetch_commit(checkout, commit="f" * 40)
+
+
+async def test_fetch_commit_failure_message_hides_token(tmp_path: Path) -> None:
+    token = "ms-secret-token"
+    origin, first, _ = _origin(tmp_path)
+    checkout = await prepare_repository(
+        str(origin), commit=first, fetch_ref=first, workspace=tmp_path / "repos"
+    )
+
+    with pytest.raises(RepositoryPrepareError) as excinfo:
+        await fetch_commit(checkout, commit="f" * 40, token=token)
+
+    assert token not in str(excinfo.value)
+
+
+async def test_add_worktree_creates_independent_tree(tmp_path: Path) -> None:
+    """每个 Agent 一棵 worktree：互不干扰，主检出视图不变。"""
+    origin, first, second = _origin(tmp_path)
+    main = await prepare_repository(
+        str(origin), commit=first, fetch_ref=first, workspace=tmp_path / "repos"
+    )
+    # fetch/switch 分离：对象先入本地对象库，worktree 检出是纯本地操作
+    await fetch_commit(main, commit=second)
+
+    security = await add_worktree(main, name="security", commit=second, workspace=main.root.parent)
+    performance = await add_worktree(
+        main, name="performance", commit=first, workspace=main.root.parent
+    )
+
+    assert security.commit == second
+    assert (security.root / "app.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+    assert (performance.root / "app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    # 主检出不受 worktree 创建影响
+    assert (main.root / "app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+
+
+async def test_switch_worktree_moves_tree_to_new_commit(tmp_path: Path) -> None:
+    """Agent 自己的 worktree 切换：对象已在本地后是瞬时本地操作。"""
+    origin, first, second = _origin(tmp_path)
+    main = await prepare_repository(
+        str(origin), commit=first, fetch_ref=first, workspace=tmp_path / "repos"
+    )
+    await fetch_commit(main, commit=second)
+    worktree = await add_worktree(main, name="security", commit=first, workspace=main.root.parent)
+
+    switched = await switch_worktree(worktree, commit=second)
+
+    assert switched.commit == second
+    assert switched.root == worktree.root
+    assert (switched.root / "app.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+    # 其他树不受影响
+    assert (main.root / "app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+
+
+async def test_switch_worktree_rejects_missing_commit(tmp_path: Path) -> None:
+    origin, first, _ = _origin(tmp_path)
+    main = await prepare_repository(
+        str(origin), commit=first, fetch_ref=first, workspace=tmp_path / "repos"
+    )
+    worktree = await add_worktree(main, name="security", commit=first, workspace=main.root.parent)
+
+    with pytest.raises(RepositoryPrepareError, match="checkout"):
+        await switch_worktree(worktree, commit="f" * 40)
+
+
+def test_cleanup_workspace_removes_main_and_worktrees(tmp_path: Path) -> None:
+    workspace = tmp_path / "task-workspace"
+    (workspace / "repo-abc").mkdir(parents=True)
+    (workspace / "wt-security").mkdir()
+    (workspace / "wt-security" / "app.py").write_text("x", encoding="utf-8")
+
+    cleanup_workspace(workspace)
+
+    assert not workspace.exists()

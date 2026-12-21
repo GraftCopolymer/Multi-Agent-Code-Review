@@ -15,6 +15,8 @@
 | TODO-3 | 真实模型验证热更新重查行为 | 确认通知模板下模型确实按新锚点重新取证，而非原样重交旧意见 |
 | TODO-4 | 热更新状态持久化评估 | 单进程内存态、重启即丢（恢复为 `RUNNING → FAILED`）；在 README 与论文“局限”中写明，评估待处理 head 是否落库以便重启后补建 |
 
+> **2026-12-21 完成记录**：TODO-1 接触面评审已按重设计清单完成（终态 CAS、迟到写入拒绝、failures 语义、SSE 终态事件逐条核对未破坏；另修复 `finish()` 在途 fetch 收敛缺口）；TODO-2/TODO-3 数据与证据见 `backend/docs/hot-reload-acceptance.md`（真实模型 DeepSeek-V4.1-Flash，input=6855/output=1030 tokens，重跑轮重新取证、旧意见未重交）；TODO-4 局限声明已写入 `backend/README.md`。
+>
 > 并入情况（重设计定稿后）：**TODO-1** 不再对旧屏障实现单独评审，接触面清单按重设计架构重列（Phase 0）；**TODO-3** 已并入重设计验收标准第 16 条（按新通知格式重做）；**TODO-2** 可与 Phase 7 真实模型验收（第 16、17 条）合并采集 Token/延迟数据；**TODO-4** 语义原样保留（重设计“注意事项”节），仍独立执行。
 
 ### 已并入重设计的问题记录（2026-12-20 审计，不再单独跟踪）
@@ -75,7 +77,7 @@
 
 - `docs/superpowers/plans/2026-12-20-frontend.md`（工作区根 docs/，不在 git 仓库内）的任务复选框未随实现勾选；完成记录以执行台账与 git 历史为准，如需可手动补勾。
 
-## 热更新架构重设计（后端；2026-12-21 定稿，待实施）
+## 热更新架构重设计（后端；2026-12-21 定稿，**已实施并验收**，见文末验收记录）
 
 > **本文即唯一落地依据**，由一次完整的设计评审产出，方案已经用户确认采纳；实施 agent 只需读本节即可独立开工，不依赖原始讨论。定位：运行时热更新是论文**创新点**（业界主流评审 bot 均不做在途热更新，见"业界对照"）。
 >
@@ -163,29 +165,37 @@
 
 行为类（每条配自动化测试，先失败后实现）：
 
-- [ ] 1. 无 push 时轮末检查点零等待（常见路径无锁步，可用事件顺序断言）
-- [ ] 2. push 到达 → fetch 后台执行，fetch 期间在跑 Agent 的工具调用不受任何影响（旧 worktree 视图不变）
-- [ ] 3. fetch 完成后各 Agent 在轮末切换：通知含 old→new 与文件级摘要、预算刷新、变更文件已读范围作废、`(reload)` ToolEvent 与 `target_version_changed` 事件齐备
-- [ ] 4. 被切换作废的产出全部进 `superseded_findings` 留档；最终报告只含 `applied_head` 版本的意见
-- [ ] 5. 已完成 Agent 在冻结前遇到 push 被唤醒重跑（retire 边角关闭）；唤醒重跑保留对话历史
-- [ ] 6. 冻结后到达的 push → 溢出 → 任务成功终态后补建，完成比较去重；任何 push 都不静默丢失
-- [ ] 7. 冻结标志置位与 push 置位原子（构造竞态窗口用例）
-- [ ] 8. burst 合并：只应用最新 head，端点累积 diff 覆盖中间变更，投递记录标 `superseded`
-- [ ] 9. fetch 失败/超时：取消 fetch、树未被碰、保 `applied_head` 继续、Agent 有界唤醒不挂死、skipped head 进补建
-- [ ] 10. `HOT_RELOAD_LIMIT` 计数语义不变（每次应用 +1，任务生命周期累计）
-- [ ] 11. `agent_finished` 仅在产出验收后发出；热更新重跑不产生临时/重复完成事件
-- [ ] 12. SSE wire-level 测试：真实消费 `/api/reviews/{id}/events` 字节流，锁定 `id/event/data` 格式、`{event,payload}` envelope 与终态后关闭
-- [ ] 13. 每条 accepted finding 可归因到单一 head；`result.version` 与 `file_snapshots` 一致
+- [x] 1. 无 push 时轮末检查点零等待（常见路径无锁步，可用事件顺序断言）
+- [x] 2. push 到达 → fetch 后台执行，fetch 期间在跑 Agent 的工具调用不受任何影响（旧 worktree 视图不变）
+- [x] 3. fetch 完成后各 Agent 在轮末切换：通知含 old→new 与文件级摘要、预算刷新、变更文件已读范围作废、`(reload)` ToolEvent 与 `target_version_changed` 事件齐备
+- [x] 4. 被切换作废的产出全部进 `superseded_findings` 留档；最终报告只含 `applied_head` 版本的意见
+- [x] 5. 已完成 Agent 在冻结前遇到 push 被唤醒重跑（retire 边角关闭）；唤醒重跑保留对话历史
+- [x] 6. 冻结后到达的 push → 溢出 → 任务成功终态后补建，完成比较去重；任何 push 都不静默丢失
+- [x] 7. 冻结标志置位与 push 置位原子（构造竞态窗口用例）
+- [x] 8. burst 合并：只应用最新 head，端点累积 diff 覆盖中间变更，投递记录标 `superseded`
+- [x] 9. fetch 失败/超时：取消 fetch、树未被碰、保 `applied_head` 继续、Agent 有界唤醒不挂死、skipped head 进补建
+- [x] 10. `HOT_RELOAD_LIMIT` 计数语义不变（每次应用 +1，任务生命周期累计）
+- [x] 11. `agent_finished` 仅在产出验收后发出；热更新重跑不产生临时/重复完成事件
+- [x] 12. SSE wire-level 测试：真实消费 `/api/reviews/{id}/events` 字节流，锁定 `id/event/data` 格式、`{event,payload}` envelope 与终态后关闭
+- [x] 13. 每条 accepted finding 可归因到单一 head；`result.version` 与 `file_snapshots` 一致
 
 回归类：
 
-- [ ] 14. 后端全量测试适配后全绿（`test_hot_reload.py` 按新架构重写，被取代的语义逐条记录）；ruff/mypy 全绿；迁移链无新增
-- [ ] 15. 前端 114 项测试全绿（契约未变，回归确认）
+- [x] 14. 后端全量测试适配后全绿（`test_hot_reload.py` 按新架构重写，被取代的语义逐条记录）；ruff/mypy 全绿；迁移链无新增
+- [x] 15. 前端 114 项测试全绿（契约未变，回归确认）
 
 真实模型验收：
 
-- [ ] 16. TODO-3 按新通知格式重做：真实模型下确认模型重新取证、按新锚点校验，而非原样重交旧意见
-- [ ] 17. 公开 PR 上完成一次真实热更新端到端验收（复用 `scripts/review_pr.py` 验收入口），日志留档 `runtime/logs/`
+- [x] 16. TODO-3 按新通知格式重做：真实模型下确认模型重新取证、按新锚点校验，而非原样重交旧意见
+- [x] 17. 公开 PR 上完成一次真实热更新端到端验收（复用 `scripts/review_pr.py` 验收入口），日志留档 `runtime/logs/`
+
+
+### 6. 实施验收记录（2026-12-21）
+
+- 实施分支 `feat/hot-reload-redesign`（Phase 0–7 TDD），关键提交：worktree 助手、协议重写、SSE wire 测试、finish 收敛修复。
+- 行为类验收 1–13 与回归类 14–15 全部由自动化测试锁定：`tests/review/test_hot_reload.py` 重写为 22 项（burst 合并、在途 supersede、上限溢出、fetch 失败/超时、零等待 gate、驻留指令、代次追赶、park/唤醒/冻结、冻结-push 竞态、新鲜度+head 归属、通知模板、工具重绑/未变更文件保留），集成测试 5 项（吸收、worktree 布局、溢出补建、失败补建、排队改写），SSE wire 2 项。后端 266 passed + ruff/mypy strict 全绿；前端 114 passed + lint/build 全绿。
+- 真实模型验收 16/17：证据与数据见 `backend/docs/hot-reload-acceptance.md`。
+- 被取代语义的记录：集齐屏障（原 213）被"驻留等待 fetch、各自切换"取代；产出提交时统一作废重跑（原 261）由"提交时代次验收 + 驻留唤醒重跑"取代——两条语义（过期产出作废留档、预算刷新重查）均在新测试中等价锁定。
 
 ## 运行环境备忘
 

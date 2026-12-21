@@ -63,6 +63,8 @@ class AgentRun:
     tool_events: list[ToolEvent] = field(default_factory=list)
     read_ranges: dict[str, set[int]] = field(default_factory=dict)
     generation: int = 0
+    head: str | None = None
+    text: str = ""
 
 
 class BaseAgent:
@@ -112,6 +114,10 @@ class BaseAgent:
     ) -> None:
         return None
 
+    def apply_reload(self, prepared: PreparedReload) -> None:
+        """热更新切换指令消费：子类实现注入/重绑；基类无操作。"""
+        return None
+
     async def run_loop(self, messages: list[ChatMessage]) -> ToolLoopRun:
         """多轮工具循环：无工具注册表时退化为单轮无工具调用。"""
         usage = TokenUsage()
@@ -121,10 +127,11 @@ class BaseAgent:
         round_index = 0
         while True:
             if self._reload_session is not None:
-                generation = await self._reload_session.round_gate(self.agent_name)
-                if generation != self._seen_generation:
-                    # 热更新已应用：轮次预算刷新、轮号重新计数
-                    self._seen_generation = generation
+                directive = await self._reload_session.round_gate(self.agent_name)
+                if directive is not None:
+                    # 热更新已应用：消费切换材料、预算刷新、轮号重新计数
+                    self.apply_reload(directive.prepared)
+                    self._seen_generation = directive.generation
                     rounds_allowed = self._max_rounds
                     round_index = 0
             round_index += 1
@@ -399,6 +406,7 @@ class ReviewAgent(BaseAgent):
             tool_events=self.tool_events,
             read_ranges=self._read_ranges,
             generation=self._seen_generation,
+            text=outcome.text,
         )
 
     def apply_reload(self, prepared: PreparedReload) -> None:
@@ -421,6 +429,22 @@ class ReviewAgent(BaseAgent):
                 status="applied",
                 truncated=False,
                 duration_ms=0,
+            )
+        )
+
+    def record_voided_outcome(self, outcome: AgentRun) -> None:
+        """被唤醒重跑前留痕：把已验收产出的文本写回对话历史并标注作废。
+
+        模型由此知道自己的旧意见基于旧版本、已被作废（配合 reload 通知），
+        唤醒重跑保留完整对话历史（验收 5）。
+        """
+        if outcome.failure is None and outcome.text:
+            self._messages.append(ChatMessage(role="assistant", content=outcome.text))
+        self._messages.append(
+            ChatMessage(
+                role="user",
+                content="（系统提示）你此前提交的上述意见基于旧版本代码，已随本次变更作废；"
+                "请基于最新版本重新核查。下一条消息是变更通知。",
             )
         )
 
@@ -581,21 +605,29 @@ async def _drive(
     session: ReloadSession | None,
     on_agent_done: Callable[[AgentRole, int, str], Awaitable[None]] | None,
 ) -> AgentRun:
-    """驱动单个 Agent：产出提交与退出都经过热更新屏障，作废则重跑。"""
+    """驱动单个 Agent：产出经验收后驻留至冻结；被新版本唤醒则作废旧产出重跑。"""
     while True:
         outcome = await agent.run()
+        if session is None:
+            if on_agent_done is not None:
+                status = "completed" if outcome.failure is None else "failed"
+                await on_agent_done(agent.role_of_output, len(outcome.findings), status)
+            return outcome
+        outcome.head = session.head_for_generation(outcome.generation)
+        if not await session.submit(agent.agent_name, outcome):
+            # 验收失败：产出基于过期版本，整体作废并写回历史后重跑
+            session.void(agent.agent_name, outcome)
+            agent.record_voided_outcome(outcome)
+            continue
         if on_agent_done is not None:
+            # 事件只在验收后发出：被作废的重跑不发临时 agent_finished
             status = "completed" if outcome.failure is None else "failed"
             await on_agent_done(agent.role_of_output, len(outcome.findings), status)
-        if session is None:
+        if not await session.park(agent.agent_name, outcome.generation):
             return outcome
-        if not await session.submit(agent.agent_name, outcome):
-            session.void(agent.agent_name, outcome)
-            continue
-        if not await session.retire(agent.agent_name):
-            session.void(agent.agent_name, outcome)
-            continue
-        return outcome
+        # 被唤醒：已验收的产出被新版本取代，留档并写回对话历史后重跑
+        session.void(agent.agent_name, outcome)
+        agent.record_voided_outcome(outcome)
 
 
 def _accepted_lines(context: ReviewContext) -> dict[tuple[str, str], set[int]]:

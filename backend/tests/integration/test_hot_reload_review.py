@@ -330,6 +330,16 @@ async def test_running_webhook_task_absorbs_new_head_end_to_end(
         assert absorbed.json()["deduplicated"] is False
         assert absorbed.json()["task_id"] == str(task_id)
 
+        # fetch/switch 分离落地：应用后每个 Agent 有自己的 worktree（验收 1/2）
+        # 轮询到检出文件本身（checkout 完成），避免撞上目录创建的中间态
+        wt_file = tmp_path / "runtime" / "repos" / str(task_id) / "wt-security" / "src" / "app.py"
+        for _ in range(200):
+            if wt_file.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert wt_file.exists(), "per-agent worktree 未创建"
+        assert wt_file.read_text(encoding="utf-8").startswith("MARK_A")
+
         release.set()
         await asyncio.wait_for(run_task, timeout=60)
 
@@ -365,11 +375,9 @@ async def test_running_webhook_task_absorbs_new_head_end_to_end(
         assert by_head[head_b]["status"] == "accepted"
         assert by_head[head_a]["task_id"] == str(task_id)
 
-        # 旧检出已释放：只剩新 head 的检出目录
+        # 任务结束：整个工作区（blobless 主库 + per-agent worktree + reference）已清理
         checkout_root = tmp_path / "runtime" / "repos" / str(task_id)
-        if checkout_root.exists():
-            names = [item.name for item in checkout_root.iterdir()]
-            assert all(name.endswith(head_b[:12]) for name in names)
+        assert not checkout_root.exists() or not any(checkout_root.iterdir())
 
         tasks_page = await app.state.tasks.list_by_project(
             uuid.UUID(project_id), limit=200, offset=0
@@ -519,3 +527,49 @@ async def test_pending_before_agents_start_is_applied_without_running_old_head(
             uuid.UUID(project_id), limit=200, offset=0
         )
         assert len(tasks_page[0]) == 1
+
+
+async def test_fetch_failure_keeps_applied_head_and_followup_for_skipped_head(
+    tmp_path: Path, sessionmaker: Any, settings: Settings
+) -> None:
+    """未知 head 的投递：fetch 失败保旧版完成评审，skipped head 成功后补建（验收 9）。"""
+    origin, base_sha, head_a, _ = _pr_repo(tmp_path)
+    release = asyncio.Event()
+    model = ReloadBlockingModel(release, _findings_payload())
+    app, client = await _setup_app(
+        tmp_path, sessionmaker, settings, model, origin, base_sha, {"current": head_a}
+    )
+    async with client:
+        _, project_id, secret = await _bootstrap(client)
+        delivered = await _deliver(client, project_id, secret, head=head_a)
+        task_id = uuid.UUID(delivered.json()["task_id"])
+        run_task = asyncio.create_task(app.state.review_worker.run_once())
+        await _wait_running(app, task_id)
+
+        bogus = "f" * 40
+        absorbed = await _deliver(client, project_id, secret, head=bogus)
+        assert absorbed.status_code == 200 and absorbed.json()["deduplicated"] is False
+
+        release.set()
+        await asyncio.wait_for(run_task, timeout=60)
+
+        task = await app.state.tasks.get(task_id)
+        assert task is not None and task.state in (TaskState.COMPLETED, TaskState.PARTIAL)
+        assert task.target.version == head_a
+
+        results = ResultStore(sessionmaker)
+        result = await results.get(task_id)
+        assert result is not None
+        assert result.version == head_a  # 保 applied_head 继续
+        assert len(result.reloads) == 1
+        assert result.reloads[0].status == "failed"
+        assert result.reloads[0].to_head == bogus
+
+        tasks = (
+            await app.state.tasks.list_by_project(uuid.UUID(project_id), limit=200, offset=0)
+        )[0]
+        assert len(tasks) == 2
+        followup = next(item for item in tasks if item.id != task_id)
+        assert followup.trigger == "webhook"
+        assert followup.state is TaskState.QUEUED
+        assert followup.target.version == bogus
