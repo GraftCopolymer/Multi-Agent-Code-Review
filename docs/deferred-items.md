@@ -29,19 +29,13 @@
 
 - dogfood 提交的片段含明显 SQL 注入与除零 bug，评审结论为 **GREEN"无需处理"**（0 findings，diff 上下文等级）。属评审引擎召回/上下文等级问题，削弱用户对产品的信任；建议随实验任务 14–15 或评审质量专项一并排查。
 
-### `projects/service.py` `list_for_user` 会话写法脆弱
+### `GET /api/projects` 用固定多条批量查询而非规范的"单次联查"
 
-来源：2026-12-20 前端 API 审计。
+来源：2026-12-20 前端 API 审计；规范 = `backend/docs/frontend-api-decisions.md`。已核实（2026-12-23）：
 
-- `list_for_user` 只有第一条查询（项目 + 角色 join）在 `async with self._sessionmaker() as session:` 块内，其余三条查询（规范指针 / 任务计数 / 最近判定）在块外继续使用同一 `session` 变量，依赖 SQLAlchemy 关闭会话的隐式重开行为，隐式事务也没有显式关闭点。功能正确、测试锁定，属写法脆弱；建议重构为四条查询收进同一会话上下文（不必强行单条联查：现有固定 4 条批量查询已避免 N+1，性能达标）。
-
-### 聚合接口与规范的措辞差异（可用，按需对齐）
-
-来源：2026-12-20 前端 API 审计；规范 = `backend/docs/frontend-api-decisions.md`。
-
-- `GET /api/tasks` 的 `ProgressInfo` 只有 `done/total`，无百分比字段（前端自行计算）；规范的"报告链接"由前端用 `task_id` 拼接实现。
-- `GET /api/quick-reviews` 缺 `progress` 与报告跳转字段（前端以 `progress=null` 适配，报告经任务页跳转）。
-- `GET /api/projects` 用固定多条批量查询而非规范的"单次联查"（已避免 N+1，性能达标）。
+- `list_for_user` 的 4 条查询（项目+角色 join / 规范指针 / 任务计数 / 最近判定）均为按项目 id 集合的批量 `IN` 查询，查询次数恒为 4、与项目数无关，N+1 已避免，性能等价。
+- 真正的缺陷（3 条查询写在会话上下文块外）已于 2026-12-23 重构修复（见"已闭环记录"）。
+- **结论：属规范措辞差异而非缺陷，建议保留现状**；仅当出现对往返延迟敏感的新消费方时再考虑合并为单条联查。
 
 ### 待处理 head 落库评估（TODO-4 尾项）
 
@@ -67,6 +61,8 @@
 
 ## 已闭环记录（不再是待办，供溯源）
 
+- **聚合接口对齐设计规范（2026-12-23）**：`GET /api/tasks` 的 `ProgressInfo` 补 `percent`（规范"与百分比"），TaskViewItem/TaskOut 补 `report_url`（规范"报告链接"，有结果时 `/reviews/{task_id}`）；`GET /api/quick-reviews` 补 `progress` 与 `report_url`（规范"结论 / 进度 / 报告跳转"）；项目历史列表同口径补齐（TaskRow 行组件复用语义一致）。前端 TaskRow/QuickReviewPage/ProjectPage 改为直接消费后端字段，不再自行计算百分比或拼接链接。契约记录见 `backend/docs/frontend-api-decisions.md` 变更表。
+- **`projects/service.py` `list_for_user` 会话写法重构（2026-12-23）**：规范指针 / 任务计数 / 最近判定三条查询移回 `async with self._sessionmaker() as session:` 块内，消除"关闭会话的隐式重开"依赖与悬空隐式事务；查询结构不变（仍为 4 条固定批量查询，见上方 `/api/projects` 条目）。
 - **热更新风险 TODO-1–4（2026-12-21 全部闭环）**：TODO-1 接触面评审按重设计清单完成；TODO-2/TODO-3 真实模型数据与证据见 `backend/docs/hot-reload-acceptance.md`（DeepSeek-V4.1-Flash，input=6855/output=1030 tokens，模型按新锚点重新取证、旧意见未重交）；TODO-4 局限声明写入 `backend/README.md`，唯一开放尾项"落库评估"见上方后端节。架构重设计方案全文与验收记录 1–17 见 `backend/docs/hot-reload-redesign.md`。
 - **前端 UI 问题 I-01–I-17、D1–D9 全部处置**（2026-12-21/22）：见 `frontend/docs/ui-issue-list.md` 各条修复标注（I-01/02/04 复测为 agent-browser 自动化假象，产品链路有单元测试锁定）。
 - **超长 diff 输入预算已实现**：`truncate_diff` 接入 worker（hunk 级取舍），`ReviewResult.input_budget/input_truncated/input_ratio` 与报告截断标注齐备；`backend/docs/local-diff.md` 原"待办"节已改写为完成记录。
