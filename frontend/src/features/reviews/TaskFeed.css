@@ -137,21 +137,19 @@
   text-decoration: underline;
 }
 
-/* ---------- 筛选 pills / 搜索 ---------- */
+/* ---------- 筛选下拉 / 搜索 ---------- */
 
-.feed-filter {
+.filter-select {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  cursor: pointer;
 }
 
-.feed-filter-label {
+.filter-select-label {
   color: var(--ink-2);
   font-size: 12.5px;
-}
-
-.feed-filter-pill.ant-btn {
-  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .feed-search {

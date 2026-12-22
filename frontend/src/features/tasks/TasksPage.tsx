@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
-import { FilterPills, TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
+import { FilterSelect, TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
 import { useTasks, type TaskFeedParams } from "../reviews/useTasks";
 
 const STATUS_OPTIONS = [
@@ -100,13 +100,13 @@ export function TasksPage() {
             label: project.name,
           }))}
         />
-        <FilterPills
+        <FilterSelect
           label="状态"
           value={status ?? "all"}
           onChange={(value) => patch({ status: value === "all" ? undefined : value, offset: "0" })}
           options={[{ value: "all", label: "全部" }, ...STATUS_OPTIONS]}
         />
-        <FilterPills
+        <FilterSelect
           label="结论"
           value={verdict ?? "all"}
           onChange={(value) => patch({ verdict: value === "all" ? undefined : value, offset: "0" })}

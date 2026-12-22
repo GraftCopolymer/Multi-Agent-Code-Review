@@ -1,5 +1,5 @@
 import { useSearchParams, Link } from "react-router-dom";
-import { TaskFeed, FilterPills, TaskListPagination } from "../reviews/TaskFeed";
+import { TaskFeed, FilterSelect, TaskListPagination } from "../reviews/TaskFeed";
 import { useTasks, type TaskFeedParams } from "../reviews/useTasks";
 
 const RANGE_OPTIONS = [
@@ -101,19 +101,19 @@ export function HomePage() {
         </div>
       </div>
       <div className="page-toolbar stagger" style={stagger(2)}>
-        <FilterPills
+        <FilterSelect
           label="时间"
           options={RANGE_OPTIONS}
           value={range}
           onChange={(value) => patch({ range: value, offset: "0" })}
         />
-        <FilterPills
+        <FilterSelect
           label="状态"
           options={STATUS_OPTIONS}
           value={status}
           onChange={(value) => patch({ status: value, offset: "0" })}
         />
-        <FilterPills
+        <FilterSelect
           label="结果"
           options={VERDICT_OPTIONS}
           value={verdict}

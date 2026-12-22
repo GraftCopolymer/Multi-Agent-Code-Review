@@ -1,11 +1,11 @@
-import { Alert, Button, Empty, Input, Skeleton } from "antd";
+import { Alert, Button, Empty, Input, Select, Skeleton } from "antd";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { TaskViewItem } from "../../api/types";
 import { TaskRow } from "./TaskRow";
 import "./TaskFeed.css";
 
-export function FilterPills({
+export function FilterSelect({
   label,
   options,
   value,
@@ -17,20 +17,17 @@ export function FilterPills({
   onChange: (value: string) => void;
 }) {
   return (
-    <span className="feed-filter">
-      <span className="feed-filter-label">{label}</span>
-      {options.map((option) => (
-        <Button
-          key={option.value}
-          size="small"
-          className="feed-filter-pill"
-          type={value === option.value ? "primary" : "text"}
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </Button>
-      ))}
-    </span>
+    <label className="filter-select">
+      <span className="filter-select-label">{label}</span>
+      <Select
+        size="small"
+        aria-label={label}
+        value={value}
+        onChange={onChange}
+        options={options}
+        style={{ minWidth: 108 }}
+      />
+    </label>
   );
 }
 
