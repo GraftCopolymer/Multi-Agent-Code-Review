@@ -1,4 +1,4 @@
-import { Button, Card, Space, Spin, Typography } from "antd";
+import { Button, Card, Space, Spin, Typography, theme } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiPost } from "../../api/client";
@@ -22,6 +22,7 @@ const TERMINAL_EVENTS = ["completed", "partial", "failed", "cancelled"];
 
 /** 执行进度页：SSE 实时时间线 + Agent 状态卡 + 取消；终态自动跳报告。 */
 export function ExecutionPage() {
+  const { token } = theme.useToken();
   const { id } = useParams();
   const navigate = useNavigate();
   const { events, status, agentStatus, retry } = useTaskEvents(id ?? "");
@@ -81,7 +82,7 @@ export function ExecutionPage() {
                   flex: 1,
                   padding: "8px 12px",
                   borderRadius: 6,
-                  border: `1px solid ${reached ? "#2C4FC4" : "rgba(0,0,0,0.1)"}`,
+                  border: `1px solid ${reached ? token.colorPrimary : token.colorBorderSecondary}`,
                   fontWeight: index === current ? 650 : 400,
                 }}
               >
@@ -105,7 +106,7 @@ export function ExecutionPage() {
             return (
               <Card key={key} size="small" style={{ minWidth: 150 }}>
                 <Typography.Text strong>{label}</Typography.Text>
-                <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12, marginTop: 2 }}>{text}</div>
+                <div style={{ color: token.colorTextSecondary, fontSize: 12, marginTop: 2 }}>{text}</div>
               </Card>
             );
           })}

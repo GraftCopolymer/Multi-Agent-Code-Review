@@ -24,6 +24,10 @@ function applyVariables(resolved: ResolvedTheme): void {
   for (const [name, value] of Object.entries(tokens.cssVariables)) {
     root.style.setProperty(name, value);
   }
+  // 画布底色贯通到 body（防止视口边缘/回弹露出 UA 白底），并让 UA 组件
+  // （滚动条、表单控件）随主题渲染
+  root.style.setProperty("--app-bg", String(tokens.antd.colorBgLayout));
+  root.style.colorScheme = resolved;
   root.dataset.theme = resolved;
 }
 

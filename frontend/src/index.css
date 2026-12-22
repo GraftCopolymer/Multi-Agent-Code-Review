@@ -1,0 +1,21 @@
+/* 全局 reset：浏览器默认 body margin(8px) 会在视口四周露出 UA 底色边框，
+   且使 100vh 布局溢出产生滚动条；应用布局必须满幅铺满。 */
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  height: 100%;
+}
+
+body {
+  min-height: 100vh;
+  /* 跟随主题的画布底色；--app-bg 由 ThemeProvider.applyVariables 注入 */
+  background: var(--app-bg, #ffffff);
+}
+
+#root {
+  min-height: 100vh;
+}

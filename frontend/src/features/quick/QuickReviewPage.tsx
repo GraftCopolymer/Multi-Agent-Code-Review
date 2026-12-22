@@ -1,4 +1,4 @@
-import { Button, Drawer, Input, Typography, Upload } from "antd";
+import { Button, Drawer, Input, Typography, Upload, theme } from "antd";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet, apiPost } from "../../api/client";
@@ -9,6 +9,7 @@ import { TaskListPagination } from "../reviews/TaskFeed";
 
 /** 快速评审菜单：发起入口（抽屉）+ 个人历史，一页完成全流程。 */
 export function QuickReviewPage() {
+  const { token } = theme.useToken();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const open = params.get("new") === "1";
@@ -46,7 +47,7 @@ export function QuickReviewPage() {
         <Typography.Text strong style={{ fontSize: 15 }}>
           ⚡ 发起一次快速评审
         </Typography.Text>
-        <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12.5, marginTop: 4 }}>
+        <div style={{ color: token.colorTextSecondary, fontSize: 12.5, marginTop: 4 }}>
           粘贴代码片段或上传文件，结果仅自己可见
         </div>
         <Button
@@ -60,7 +61,7 @@ export function QuickReviewPage() {
 
       <Typography.Text strong>我的快速评审历史</Typography.Text>
       <div style={{ marginTop: 10 }}>
-        <div style={{ border: "1px solid rgba(0,0,0,0.1)", borderRadius: 8, overflow: "hidden" }}>
+        <div style={{ border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, overflow: "hidden" }}>
           {(data?.items ?? []).length === 0 ? (
             <Typography.Text type="secondary" style={{ padding: 16, display: "block" }}>
               还没有快速评审——点击上方按钮发起第一份

@@ -12,6 +12,7 @@
 | High | 5 | I-02, I-03, I-04, I-08, I-09 |
 | Medium | 6 | I-05, I-06, I-07, I-10, I-11, I-12 |
 | Low | 3 | I-13, I-14, I-15 |
+| 已修复（验收后新增） | 2 | I-16, I-17（2026-12-21 当轮修复，见下） |
 
 ## Critical
 
@@ -110,3 +111,21 @@ dogfood 中提交的片段含明显 SQL 注入与除零 bug，评审结论为 **
 ## 表现良好的部分（保持）
 
 - 404 页（插图+返回主页）、邀请页无令牌提示、创建项目对话框与 URL `?create=1` 直达、仓库验证的行内错误反馈、Webhook 回调地址展示、设置区标准 Switch、登出菜单、深浅主题切换本身生效。
+
+## 验收后新增（2026-12-21 用户反馈，已当轮修复）
+
+### I-16 视口四周 8px 边框（深色下为白框）— 已修复
+
+- **现象**：整页上下左右距浏览器视口一圈边距；深色模式下露出 UA 白色画布，形成刺眼白框，且 `100vh` 布局溢出视口产生滚动条。
+- **根因**：项目没有任何全局 CSS reset，`body` 保留浏览器默认 `margin: 8px`；body/html 背景透明，未随主题着色。
+- **修复**：新增 `src/index.css` 全局 reset（margin 归零 + `#root`/body 满幅）并在 `main.tsx` 引入；`ThemeProvider.applyVariables` 注入 `--app-bg`（取主题 `colorBgLayout`）同步 body 背景，并设置 `color-scheme` 让 UA 组件（滚动条/控件）随主题。
+- **验证**：计算样式 `bodyMargin: 0px`、`bodyBg` 深色 `rgb(20,24,31)`/浅色 `rgb(247,248,250)`、`scrollWidth == innerWidth`（无溢出）；截图 `ui-audit/screenshots/31-dark-no-frame.png`、`32-dark-fixed.png`。
+
+### I-17 深色下大量次级文字/边框硬编码为半透明黑 — 已修复
+
+- **现象**：主页筛选标签、任务库分页文字、项目卡元信息、执行页阶段/Agent 卡等在深色主题下**几乎不可见**——计算样式为 `rgba(0, 0, 0, 0.45)`（黑上黑）；边框 `rgba(0,0,0,0.1)` 同样不可见。
+- **根因**：6 个文件共 13 处硬编码（`TaskFeed`×4、`TasksPage`、`ProjectListPage`×2、`QuickReviewPage`×2、`ExecutionPage`×4，含 `#2C4FC4` 亮色主色硬编码）。
+- **修复**：全部替换为 AntD 主题 token（`colorTextSecondary` / `colorBorderSecondary` / `colorPrimary`），随深浅主题自动切换；清点后全仓组件内硬编码 rgba 归零。
+- **验证**：深色下标签计算色 `rgb(152,162,179)`；114 项测试 + lint + build 全绿。
+
+> 以上两条的修复先行合入（`fix(frontend): global reset + theme-following colors`），其余问题按 `ui-refactor-plan.md` 阶段推进。

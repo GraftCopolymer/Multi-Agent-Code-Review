@@ -1,4 +1,4 @@
-import { Button, Input, Spin } from "antd";
+import { Button, Input, Spin, theme } from "antd";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { TaskViewItem } from "../../api/types";
@@ -15,9 +15,10 @@ export function FilterPills({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const { token } = theme.useToken();
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <span style={{ color: "rgba(0,0,0,0.45)", fontSize: 12.5 }}>{label}</span>
+      <span style={{ color: token.colorTextSecondary, fontSize: 12.5 }}>{label}</span>
       {options.map((option) => (
         <Button
           key={option.value}
@@ -69,12 +70,13 @@ export function TaskListPagination({
 }) {
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
+  const { token } = theme.useToken();
   return (
     <div style={{ textAlign: "center", padding: 10 }}>
       <Button size="small" disabled={page <= 1} onClick={() => onPage(offset - limit)}>
         上一页
       </Button>
-      <span style={{ margin: "0 12px", color: "rgba(0,0,0,0.45)", fontSize: 12 }}>
+      <span style={{ margin: "0 12px", color: token.colorTextSecondary, fontSize: 12 }}>
         第 {page} / {pages} 页 · 共 {total} 条
       </span>
       <Button size="small" disabled={page >= pages} onClick={() => onPage(offset + limit)}>
@@ -95,19 +97,20 @@ export function TaskFeed({
   emptyHint: ReactNode;
   pagination: ReactNode;
 }) {
+  const { token } = theme.useToken();
   if (loading) {
     return <Spin style={{ display: "block", margin: "40px auto" }} />;
   }
   if (items.length === 0) {
     return (
-      <div style={{ padding: "32px 0", color: "rgba(0,0,0,0.45)", textAlign: "center" }}>
+      <div style={{ padding: "32px 0", color: token.colorTextSecondary, textAlign: "center" }}>
         {emptyHint}
       </div>
     );
   }
   return (
     <div>
-      <div style={{ border: "1px solid rgba(0,0,0,0.1)", borderRadius: 8, overflow: "hidden" }}>
+      <div style={{ border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, overflow: "hidden" }}>
         {items.map((item) => (
           <TaskRow key={item.task_id} item={item} />
         ))}

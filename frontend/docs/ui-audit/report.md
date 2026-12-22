@@ -16,7 +16,8 @@
 | High | 5 |
 | Medium | 6 |
 | Low | 3 |
-| **Total** | **15** |
+| 已修复（验收后新增） | 2 |
+| **Total** | **17** |
 
 ## Issues
 
@@ -277,3 +278,24 @@
 
 ① 主页筛选用按钮组（时间/状态/结果三组平铺），任务库用下拉框+独立"搜索"按钮——两个任务列表页交互模式不统一，用户需要重学；② 结果页"任务详情"链接与"查看报告"指向同一路由，点击后页面不变（自引用冗余链接）；③ 用户菜单仅含"登出"一项，无个人设置/账号信息入口（信息架构过简）。
 
+### ISSUE-016: 视口四周 8px 边框（深色下白框）— 已修复
+
+| Field | Value |
+|-------|-------|
+| **Severity** | high（用户反馈） |
+| **Category** | visual |
+| **URL** | 全站 |
+| **Repro Video** | N/A |
+
+body 保留浏览器默认 `margin: 8px`，无全局 reset；深色下露出 UA 白底形成白框。修复：`src/index.css` 全局 reset + `ThemeProvider` 注入 `--app-bg` 与 `color-scheme`。证据：`31-dark-no-frame.png`（修复后）、计算样式 bodyMargin 0 / bodyBg 随主题。
+
+### ISSUE-017: 深色下次级文字/边框硬编码半透明黑 — 已修复
+
+| Field | Value |
+|-------|-------|
+| **Severity** | high（用户反馈） |
+| **Category** | visual |
+| **URL** | 主页/任务库/项目列表/快速评审/执行页 |
+| **Repro Video** | N/A |
+
+13 处 `rgba(0,0,0,0.45)` 文字与 `rgba(0,0,0,0.1)` 边框硬编码，深色下不可见。修复：全部 token 化（colorTextSecondary/colorBorderSecondary/colorPrimary）。证据：`32-dark-fixed.png`（修复后标签可读，计算色 rgb(152,162,179)）。

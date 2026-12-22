@@ -1,4 +1,4 @@
-import { Button, Card, Input, Modal, Space, Typography } from "antd";
+import { Button, Card, Input, Modal, Space, Typography, theme } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -7,6 +7,7 @@ import type { ProjectOut } from "../../api/types";
 
 /** 项目菜单：列表（我加入的 / 我管理的筛选 + 关键字搜索）与创建对话框。 */
 export function ProjectListPage() {
+  const { token } = theme.useToken();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const scope = params.get("scope") ?? "joined";
@@ -96,14 +97,14 @@ export function ProjectListPage() {
               <Typography.Text style={{ marginLeft: 10 }}>
                 {roleLabel(project.role)}
               </Typography.Text>
-              <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12, marginTop: 4 }}>
+              <div style={{ color: token.colorTextSecondary, fontSize: 12, marginTop: 4 }}>
                 {project.repository ? `${project.repository.owner}/${project.repository.repo}` : "未关联仓库"}
                 {" · "}
                 {project.rules_version ? `规范 v${project.rules_version}` : "未上传规范"}
                 {" · "}
                 {project.task_count} 个任务
               </div>
-              <div style={{ color: "rgba(0,0,0,0.45)", fontSize: 12 }}>
+              <div style={{ color: token.colorTextSecondary, fontSize: 12 }}>
                 最近任务：
                 {project.last_verdict
                   ? verdictEmoji(project.last_verdict)
