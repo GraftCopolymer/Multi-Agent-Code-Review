@@ -1,11 +1,11 @@
-import { Input, Select } from "antd";
+import { Input } from "antd";
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
-import { FilterSelect, TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
+import { FilterSelect, EllipsisSelect, TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
 import { useTasks, type TaskFeedParams } from "../reviews/useTasks";
 
 const STATUS_OPTIONS = [
@@ -89,9 +89,10 @@ export function TasksPage() {
         </div>
       </header>
       <div className="page-toolbar stagger" style={stagger(1)}>
-        <Select
+        <EllipsisSelect
           placeholder="全部项目"
           allowClear
+          aria-label="项目筛选"
           style={{ minWidth: 180, flex: "1 1 180px", maxWidth: 260 }}
           value={projectId}
           onChange={(value) => patch({ project_id: value ?? undefined, offset: "0" })}

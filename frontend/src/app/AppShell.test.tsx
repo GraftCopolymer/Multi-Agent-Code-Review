@@ -90,6 +90,15 @@ describe("AppShell", () => {
     });
   });
 
+  it("links the result-page breadcrumb 评审任务 back to /tasks", async () => {
+    renderAt("/reviews/r1");
+    // /reviews 不是真实路由；该前缀的面包屑必须跳任务库（侧栏菜单也有同名链接，限定面包屑）
+    const crumb = (await screen.findAllByText("评审任务")).find((el) =>
+      el.className.includes("shell-crumb-link"),
+    );
+    expect(crumb?.getAttribute("href")).toBe("/tasks");
+  });
+
   it("shows username and logs out", async () => {
     apiGet.mockResolvedValue({ id: "u1", email: "dev@example.com", username: "林墨" });
     renderAt("/home");

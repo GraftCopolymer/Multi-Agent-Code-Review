@@ -91,7 +91,9 @@ body {
 /* ---------- 壳层（AppShell） ---------- */
 
 .shell.ant-layout {
-  min-height: 100vh;
+  /* 壳层锁定视口高度：侧栏固定可见，仅内容区独立滚动（用户名常驻底部） */
+  height: 100vh;
+  overflow: hidden;
   background: var(--canvas);
 }
 
@@ -176,12 +178,17 @@ body {
 }
 
 .shell .shell-main.ant-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
   min-width: 0;
+  overflow: hidden;
   background: var(--canvas);
 }
 
 .shell .shell-header.ant-layout-header {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -270,7 +277,11 @@ body {
 }
 
 .shell .shell-content.ant-layout-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: var(--page-gutter);
+  scrollbar-gutter: stable;
 }
 
 /* ---------- 页面原语 ---------- */

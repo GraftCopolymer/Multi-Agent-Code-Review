@@ -152,6 +152,19 @@
   white-space: nowrap;
 }
 
+/* Select 选中值截断检测容器（配合 TruncatedText tooltip） */
+/* Select 选中值截断检测容器（配合 EllipsisSelect tooltip） */
+.select-ellipsis-wrap {
+  display: inline-flex;
+  min-width: 0;
+}
+.select-label-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .feed-search {
   width: 240px;
   margin-left: auto;

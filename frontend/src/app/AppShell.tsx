@@ -48,6 +48,12 @@ const CRUMB_LABELS: Record<string, string> = {
   execution: "执行进度",
 };
 
+/** 面包屑逐级链接：路径前缀必须命中真实路由；评审任务库在 /tasks 而非 /reviews */
+function crumbHref(prefix: string[]): string {
+  if (prefix[0] === "reviews") return "/tasks";
+  return `/${prefix.join("/")}`;
+}
+
 export function AppShell({ children }: { children?: React.ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -116,7 +122,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
             to:
               index === segments.length - 1
                 ? undefined
-                : `/${parts.slice(0, index + 1).join("/")}`,
+                : crumbHref(parts.slice(0, index + 1)),
           })),
         ];
 
