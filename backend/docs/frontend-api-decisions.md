@@ -35,6 +35,7 @@
 | --- | --- |
 | `GET /api/reviews/{task_id}` | TaskDetailOut 增 `trigger/project_id/started_at/ended_at` |
 | `GET /api/projects/{id}/reviews`、`GET /api/quick-reviews` | 分页 `{items, total}`；TaskOut 增 `trigger/requested_by/created_at/started_at/ended_at/target_version/conclusion/has_result`（结论经 `json_extract` 批量取自结果表） |
+| `GET /api/tasks`、项目/快速评审历史（2026-12-23 对齐设计规范） | 进度 = `ProgressInfo{done, total, percent}`（已完成 Agent 数 / 配置快照启用数，仅 queued/running/cancelling 且启用非空时下发，`percent = round(done/total*100)`）；TaskOut/TaskViewItem 增 `report_url`（有结果时 `/reviews/{task_id}`，否则 null），前端不再自行拼接报告链接或计算百分比 |
 | 全部端点 | 补中文 `summary`（复杂端点补 docstring） |
 
 ## 契约与持久化变更

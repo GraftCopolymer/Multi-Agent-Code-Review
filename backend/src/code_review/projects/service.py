@@ -244,6 +244,8 @@ class ProjectService:
         from code_review.persistence.results import ReviewResultRecord
         from code_review.persistence.tasks import ReviewTaskRecord
 
+        counts: dict[UUID, int] = {}
+        last_verdicts: dict[UUID, str] = {}
         async with self._sessionmaker() as session:
             rows = (
                 await session.execute(
@@ -253,50 +255,48 @@ class ProjectService:
                     .order_by(ProjectRecord.created_at.desc())
                 )
             ).all()
-        ids = [project.id for project, _ in rows]
-        pointers = {
-            row[0]: row[1]
-            for row in (
-                await session.execute(
-                    select(_ProjectRulesPointer.project_id, _ProjectRulesPointer.active_version)
-                    .where(_ProjectRulesPointer.project_id.in_(ids))
-                )
-            ).all()
-        } if ids else {}
-        counts: dict[UUID, int] = {}
-        last_verdicts: dict[UUID, str] = {}
-        if ids:
-            for pid, count in (
-                await session.execute(
-                    select(ReviewTaskRecord.project_id, func.count())
-                    .where(ReviewTaskRecord.project_id.in_(ids))
-                    .group_by(ReviewTaskRecord.project_id)
-                )
-            ).all():
-                if pid is not None:
-                    counts[pid] = int(count)
-            verdict_rows = (
-                await session.execute(
-                    select(
-                        ReviewTaskRecord.project_id,
-                        ReviewResultRecord.payload["conclusion"]["verdict"].as_string(),
+            ids = [project.id for project, _ in rows]
+            pointers = {
+                row[0]: row[1]
+                for row in (
+                    await session.execute(
+                        select(_ProjectRulesPointer.project_id, _ProjectRulesPointer.active_version)
+                        .where(_ProjectRulesPointer.project_id.in_(ids))
                     )
-                    .join(
-                        ReviewResultRecord,
-                        ReviewResultRecord.task_id == ReviewTaskRecord.id,
+                ).all()
+            } if ids else {}
+            if ids:
+                for pid, count in (
+                    await session.execute(
+                        select(ReviewTaskRecord.project_id, func.count())
+                        .where(ReviewTaskRecord.project_id.in_(ids))
+                        .group_by(ReviewTaskRecord.project_id)
                     )
-                    .where(
-                        ReviewTaskRecord.project_id.in_(ids),
-                        ReviewTaskRecord.state.in_(("completed", "partial")),
+                ).all():
+                    if pid is not None:
+                        counts[pid] = int(count)
+                verdict_rows = (
+                    await session.execute(
+                        select(
+                            ReviewTaskRecord.project_id,
+                            ReviewResultRecord.payload["conclusion"]["verdict"].as_string(),
+                        )
+                        .join(
+                            ReviewResultRecord,
+                            ReviewResultRecord.task_id == ReviewTaskRecord.id,
+                        )
+                        .where(
+                            ReviewTaskRecord.project_id.in_(ids),
+                            ReviewTaskRecord.state.in_(("completed", "partial")),
+                        )
+                        .order_by(ReviewTaskRecord.ended_at.desc())
                     )
-                    .order_by(ReviewTaskRecord.ended_at.desc())
-                )
-            ).all()
-            seen: set[UUID] = set()
-            for pid, verdict in verdict_rows:
-                if pid is not None and pid not in seen:
-                    seen.add(pid)
-                    last_verdicts[pid] = verdict
+                ).all()
+                seen: set[UUID] = set()
+                for pid, verdict in verdict_rows:
+                    if pid is not None and pid not in seen:
+                        seen.add(pid)
+                        last_verdicts[pid] = verdict
         return [
             ProjectSummary(
                 id=project.id,

@@ -34,6 +34,7 @@ function row(overrides: Partial<TaskViewItem>): TaskViewItem {
     started_at: null,
     ended_at: null,
     progress: null,
+    report_url: null,
     ...overrides,
   };
 }

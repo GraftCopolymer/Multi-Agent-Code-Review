@@ -79,7 +79,7 @@ export function ProjectTasksTab({ projectId }: { projectId?: string } = {}) {
   );
   return (
     <TaskFeed
-      items={(data?.items ?? []).map((item) => ({ ...item, project_id: id ?? null, project_name: null, is_quick: false, progress: null }))}
+      items={(data?.items ?? []).map((item) => ({ ...item, project_id: id ?? null, project_name: null, is_quick: false }))}
       loading={isPending}
       emptyHint={<>还没有评审任务。<Link to="../new">发起评审</Link>{offset > 0 && pagination}</>}
       pagination={pagination}

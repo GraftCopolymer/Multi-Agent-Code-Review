@@ -135,3 +135,38 @@ async def test_quick_reviews_report_conclusions(
         assert items[0]["has_result"] is True
         assert items[0]["conclusion"] == "yellow"
         assert items[0]["state"] == TaskState.COMPLETED.value
+
+
+async def test_quick_reviews_progress_and_report_link(
+    tmp_path: Any, sessionmaker: Any, settings: Settings
+) -> None:
+    app = create_app(
+        settings,
+        sessionmaker=sessionmaker,
+        mail=FakeMail(),
+        review_engine=ReviewEngine(FindingsModel(), prompts=_library(tmp_path)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        headers = await _register(client, "dev@example.com")
+        submitted = await client.post(
+            "/api/quick-reviews", json={"snippet": "VALUE = 1\n"}, headers=headers
+        )
+        assert submitted.status_code == 200
+        task_id = submitted.json()["task_id"]
+
+        # 排队中：进度 = 0 / 4 启用 Agent（规范：历史行带进度信息），尚无报告链接
+        page = await client.get("/api/quick-reviews", headers=headers)
+        assert page.status_code == 200, page.text
+        items = page.json()["items"]
+        assert items[0]["progress"] == {"done": 0, "total": 4, "percent": 0}
+        assert items[0]["report_url"] is None
+
+        assert await app.state.review_worker.run_once() is True
+
+        # 完成后：进度退位，报告链接指向任务报告页
+        page = await client.get("/api/quick-reviews", headers=headers)
+        items = page.json()["items"]
+        assert items[0]["progress"] is None
+        assert items[0]["report_url"] == f"/reviews/{task_id}"

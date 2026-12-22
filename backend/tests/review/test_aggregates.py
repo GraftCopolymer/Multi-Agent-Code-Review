@@ -224,9 +224,23 @@ async def test_progress_counts_agent_finished_events(env: Any) -> None:
         keyword=None, limit=50, offset=0, now=NOW,
     )
     running = next(item for item in page.items if item.state == "running")
-    assert running.progress == ProgressInfo(done=2, total=4)
+    assert running.progress == ProgressInfo(done=2, total=4, percent=50)
     completed = next(item for item in page.items if item.state == "completed")
     assert completed.progress is None
+
+
+async def test_report_url_follows_result_presence(env: Any) -> None:
+    store, _, _ = env
+    await _seed(env)
+
+    page = await store.list_user_tasks(
+        USER, days=7, status=None, verdict=None, project_id=None,
+        keyword=None, limit=50, offset=0, now=NOW,
+    )
+    by_key = {item.target_object_key: item for item in page.items}
+    # 有结果的任务携带报告链接；未完成任务不带
+    assert by_key["snippet-idem"].report_url == f"/reviews/{by_key['snippet-idem'].task_id}"
+    assert by_key["pr-refund"].report_url is None
 
 
 async def test_non_member_project_is_invisible(env: Any) -> None:

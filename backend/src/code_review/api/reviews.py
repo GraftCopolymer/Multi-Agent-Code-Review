@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from code_review.auth.service import User
 from code_review.ingestion.uploads import UploadStore, UploadTooLargeError
+from code_review.review.aggregates import AggregateStore, ProgressInfo, progress_of
 from code_review.review.contracts import ReviewResult, ReviewTask
 from code_review.review.service import (
     QuickReviewSourceError,
@@ -50,6 +51,8 @@ class TaskOut(BaseModel):
     ended_at: str | None
     has_result: bool
     conclusion: str | None
+    progress: ProgressInfo | None = None
+    report_url: str | None = None
     config_snapshot: dict
 
 class TaskDetailOut(TaskOut):
@@ -80,7 +83,12 @@ class UploadResponse(BaseModel):
     size: int
 
 def _task_out(
-    task: ReviewTask, *, conclusion: str | None, has_result: bool
+    task: ReviewTask,
+    *,
+    conclusion: str | None,
+    has_result: bool,
+    progress: ProgressInfo | None = None,
+    report_url: str | None = None,
 ) -> TaskOut:
     return TaskOut(
         task_id=str(task.id),
@@ -96,6 +104,8 @@ def _task_out(
         ended_at=task.ended_at.isoformat() if task.ended_at else None,
         has_result=has_result,
         conclusion=conclusion,
+        progress=progress,
+        report_url=report_url,
         config_snapshot=task.config_snapshot,
     )
 
@@ -145,6 +155,7 @@ def build_reviews_router(
     current_user: Callable[[None], Awaitable[User]],
     uploads: UploadStore,
     results: Any,
+    aggregate: AggregateStore,
 ) -> APIRouter:
     router = APIRouter(tags=["reviews"])
     user_dep = Annotated[User, Depends(current_user)]
@@ -184,17 +195,27 @@ def build_reviews_router(
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> dict:
-        """项目评审历史：按创建时间倒序分页，附结论与触发方式。"""
+        """项目评审历史：按创建时间倒序分页，附结论、进度与报告链接。"""
         try:
             tasks, total = await service.list_for_project(
                 user, project_id, limit=limit, offset=offset
             )
         except TaskAccessDeniedError as exc:
             raise _translate(exc, 403) from exc
-        verdicts = await results.verdicts([task.id for task in tasks])
+        task_ids = [task.id for task in tasks]
+        verdicts = await results.verdicts(task_ids)
+        agent_done = await aggregate.agent_done_of(task_ids)
         return {
             "items": [
-                _task_out(task, conclusion=verdicts.get(task.id), has_result=task.id in verdicts)
+                _task_out(
+                    task,
+                    conclusion=verdicts.get(task.id),
+                    has_result=task.id in verdicts,
+                    progress=progress_of(
+                        task.state.value, task.config_snapshot, agent_done.get(task.id, set())
+                    ),
+                    report_url=f"/reviews/{task.id}" if task.id in verdicts else None,
+                )
                 for task in tasks
             ],
             "total": total,
@@ -228,12 +249,22 @@ def build_reviews_router(
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> dict:
-        """个人快速评审历史：按创建时间倒序分页，附结论与结果标记。"""
+        """个人快速评审历史：按创建时间倒序分页，附结论、进度与报告链接。"""
         tasks, total = await service.list_for_user(user, limit=limit, offset=offset)
-        verdicts = await results.verdicts([task.id for task in tasks])
+        task_ids = [task.id for task in tasks]
+        verdicts = await results.verdicts(task_ids)
+        agent_done = await aggregate.agent_done_of(task_ids)
         return {
             "items": [
-                _task_out(task, conclusion=verdicts.get(task.id), has_result=task.id in verdicts)
+                _task_out(
+                    task,
+                    conclusion=verdicts.get(task.id),
+                    has_result=task.id in verdicts,
+                    progress=progress_of(
+                        task.state.value, task.config_snapshot, agent_done.get(task.id, set())
+                    ),
+                    report_url=f"/reviews/{task.id}" if task.id in verdicts else None,
+                )
                 for task in tasks
             ],
             "total": total,

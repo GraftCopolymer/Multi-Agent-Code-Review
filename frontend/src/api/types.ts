@@ -12,6 +12,7 @@ export type TaskState =
 export interface ProgressInfo {
   done: number;
   total: number;
+  percent: number;
 }
 
 export interface TaskViewItem {
@@ -30,6 +31,8 @@ export interface TaskViewItem {
   started_at: string | null;
   ended_at: string | null;
   progress: ProgressInfo | null;
+  /** 有结果时后端下发的报告链接（/reviews/{task_id}），未完成为 null */
+  report_url: string | null;
 }
 
 export interface Paginated<T> {
@@ -51,6 +54,8 @@ export interface TaskOut {
   ended_at: string | null;
   has_result: boolean;
   conclusion: "green" | "yellow" | "red" | null;
+  progress: ProgressInfo | null;
+  report_url: string | null;
   config_snapshot: Record<string, unknown>;
 }
 

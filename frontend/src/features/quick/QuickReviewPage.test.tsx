@@ -31,6 +31,8 @@ const history = [
     ended_at: null,
     has_result: true,
     conclusion: "yellow",
+    progress: null,
+    report_url: "/reviews/11111111-1111-4111-8111-111111111111",
     config_snapshot: {},
   },
 ];

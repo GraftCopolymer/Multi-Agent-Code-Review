@@ -24,7 +24,7 @@ export function TaskRow({ item, index = 0 }: { item: TaskViewItem; index?: numbe
       ? (item.conclusion as Verdict | null)
       : null;
   const running = item.state === "running" || item.state === "queued" || item.state === "cancelling";
-  const hasReport = item.state === "completed" || item.state === "partial";
+  const hasReport = item.report_url !== null;
 
   const stamp = stampLabel(item);
   const accent = accentStyles[resolved];
@@ -44,9 +44,8 @@ export function TaskRow({ item, index = 0 }: { item: TaskViewItem; index?: numbe
 
   const title = taskDisplayTitle(item);
   const progress = item.progress;
-  const progressPct = progress
-    ? Math.round((progress.done / progress.total) * 100)
-    : 0;
+  // 百分比由后端下发（已完成 Agent 数 / 总启用数），前端不再自行计算
+  const progressPct = progress ? progress.percent : 0;
 
   return (
     <div
@@ -97,7 +96,7 @@ export function TaskRow({ item, index = 0 }: { item: TaskViewItem; index?: numbe
         </span>
       )}
       <Link
-        to={hasReport ? `/reviews/${item.task_id}` : `/reviews/${item.task_id}/execution`}
+        to={item.report_url ?? `/reviews/${item.task_id}/execution`}
         className="task-row-link"
       >
         {hasReport ? "查看报告" : "查看进度"}

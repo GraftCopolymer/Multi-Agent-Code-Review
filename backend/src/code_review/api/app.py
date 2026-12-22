@@ -243,7 +243,7 @@ def create_app(
     app.include_router(build_projects_router(projects, current_user))
     app.include_router(build_invites_router(projects, current_user))
     app.include_router(
-        build_reviews_router(review_service, current_user, uploads, results)
+        build_reviews_router(review_service, current_user, uploads, results, aggregate_store)
     )
     app.include_router(build_tasks_router(aggregate_store, current_user))
     app.include_router(build_rules_router(rules_store, projects, current_user))

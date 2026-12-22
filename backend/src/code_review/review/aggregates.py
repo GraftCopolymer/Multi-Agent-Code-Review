@@ -25,6 +25,21 @@ _PROGRESS_STATES = ("queued", "running", "cancelling")
 class ProgressInfo(BaseModel):
     done: int
     total: int
+    percent: int
+
+
+def progress_of(
+    state: str, snapshot: dict[str, Any], agent_done: set[str]
+) -> ProgressInfo | None:
+    """未完成任务的进度 = 已完成 Agent 数 / 配置快照中的启用 Agent 数（含百分比）。"""
+    if state not in _PROGRESS_STATES:
+        return None
+    enabled = (snapshot or {}).get("enabled_agents") or []
+    if not enabled:
+        return None
+    done = len(agent_done)
+    total = len(enabled)
+    return ProgressInfo(done=done, total=total, percent=round(done / total * 100))
 
 
 class TaskViewItem(BaseModel):
@@ -43,6 +58,7 @@ class TaskViewItem(BaseModel):
     started_at: datetime | None
     ended_at: datetime | None
     progress: ProgressInfo | None
+    report_url: str | None
 
 
 class AggregatePage(BaseModel):
@@ -126,10 +142,22 @@ class AggregateStore:
         verdicts = await self._verdicts_of(self._sessionmaker, task_ids)
         agent_done = await self._agent_done_of(self._sessionmaker, task_ids)
         items = [
-            self._to_view(record, name, verdicts.get(record.id), agent_done.get(record.id, set()))
+            self._to_view(
+                record,
+                name,
+                verdicts.get(record.id),
+                agent_done.get(record.id, set()),
+                has_result=record.id in verdicts,
+            )
             for record, name in rows
         ]
         return AggregatePage(items=items, total=int(total))
+
+    async def agent_done_of(
+        self, task_ids: list[UUID]
+    ) -> dict[UUID, set[str]]:
+        """任务 → 已完成 Agent 名集合（agent_finished 事件去重）；供快速评审列表复用。"""
+        return await self._agent_done_of(self._sessionmaker, task_ids)
 
     async def _verdicts_of(
         self, sessionmaker: async_sessionmaker[AsyncSession], task_ids: list[UUID]
@@ -175,13 +203,9 @@ class AggregateStore:
         name: str | None,
         verdict: str | None,
         agent_done: set[str],
+        *,
+        has_result: bool,
     ) -> TaskViewItem:
-        progress: ProgressInfo | None = None
-        if record.state in _PROGRESS_STATES:
-            snapshot = record.config_snapshot or {}
-            enabled = snapshot.get("enabled_agents") or []
-            if enabled:
-                progress = ProgressInfo(done=len(agent_done), total=len(enabled))
         return TaskViewItem(
             task_id=record.id,
             project_id=record.project_id,
@@ -197,5 +221,6 @@ class AggregateStore:
             created_at=record.created_at,
             started_at=record.started_at,
             ended_at=record.ended_at,
-            progress=progress,
+            progress=progress_of(record.state, record.config_snapshot, agent_done),
+            report_url=f"/reviews/{record.id}" if has_result else None,
         )

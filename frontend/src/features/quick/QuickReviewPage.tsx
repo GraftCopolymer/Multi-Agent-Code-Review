@@ -100,7 +100,8 @@ export function QuickReviewPage() {
                     created_at: item.created_at,
                     started_at: item.started_at,
                     ended_at: item.ended_at,
-                    progress: null,
+                    progress: item.progress,
+                    report_url: item.report_url,
                   }}
                 />
               ))

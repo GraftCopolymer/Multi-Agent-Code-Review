@@ -21,6 +21,7 @@ function item(overrides: Partial<TaskViewItem>): TaskViewItem {
     started_at: null,
     ended_at: null,
     progress: null,
+    report_url: null,
     ...overrides,
   };
 }
@@ -35,9 +36,13 @@ function renderRow(item: TaskViewItem) {
 
 describe("TaskRow", () => {
   it("renders verdict stamp and report link for completed tasks", () => {
-    renderRow(item({}));
+    renderRow(item({ report_url: "/reviews/11111111-1111-4111-8111-111111111111" }));
     expect(screen.getByText("YELLOW")).toBeInTheDocument();
     expect(screen.getByText("查看报告")).toBeInTheDocument();
+    // 报告链接使用后端下发的 report_url
+    expect(screen.getByText("查看报告").getAttribute("href")).toBe(
+      "/reviews/11111111-1111-4111-8111-111111111111",
+    );
     // 项目名可点进项目页
     expect(screen.getByText("支付服务").getAttribute("href")).toBe("/projects/22222222-2222-4222-8222-222222222222");
     // 原始意见 → 最终结论的说明位置
@@ -45,7 +50,7 @@ describe("TaskRow", () => {
   });
 
   it("renders progress for running tasks", () => {
-    renderRow(item({ state: "running", conclusion: null, progress: { done: 3, total: 4 } }));
+    renderRow(item({ state: "running", conclusion: null, progress: { done: 3, total: 4, percent: 75 } }));
     expect(screen.getByText("进行中")).toBeInTheDocument();
     expect(screen.getByText("3 / 4 Agent 已完成")).toBeInTheDocument();
     expect(screen.getByText("查看进度")).toBeInTheDocument();
