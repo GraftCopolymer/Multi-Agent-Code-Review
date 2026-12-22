@@ -2,6 +2,8 @@
 
 > 来源：2026-12-21 dogfood 探索性验收（agent-browser 实机遍历，账号 qa@example.com）。
 > 逐条截图与复现步骤见 [`ui-audit/report.md`](./ui-audit/report.md)，截图在 [`ui-audit/screenshots/`](./ui-audit/screenshots/)。
+> **⚠ 2026-12-22 复测勘误（I-01/I-02/I-04）**：三个"死按钮"问题经严格 fresh-ref 复测与单元测试（`NewReviewForm.test.tsx` 的提交/校验/导航用例、`QuickReviewPage.test.tsx` 防重复提交用例）证实为 **自动化工具假象**——CDP `fill/type` 与 React 受控组件的值同步存在缺陷（DOM 值更新但 onChange 未触发），且 DOM 重渲染后先前捕获的元素 ref 失效导致点击落空。真实用户交互不受影响：空提交有校验反馈、填写后提交正常发起请求并跳转、diff 抽屉点击可正常打开（也可 `?diff=1` 直达）。原记录保留供方法论复盘，重构计划相应调整（见 ui-refactor-plan.md P0 结论）。
+
 > 修复优先级与整体方案见 [`ui-refactor-plan.md`](./ui-refactor-plan.md)。
 
 ## 汇总

@@ -12,6 +12,7 @@ import { Avatar, Button, Dropdown, Layout, Menu, Space, theme as antdTheme } fro
 import { useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { apiGet, apiPost, setToken } from "../api/client";
+import { taskDisplayTitle } from "../features/reviews/taskDisplay";
 import { useSession } from "./auth";
 import { useTheme } from "../theme/context";
 
@@ -57,6 +58,16 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
     retry: false,
   });
 
+  // 评审页面包屑：用任务显示名替换 UUID（与结果页共享查询缓存）
+  const reviewId = location.pathname.match(/^\/reviews\/([^/]+)/)?.[1];
+  const { data: reviewTask } = useQuery({
+    queryKey: ["review-task", reviewId],
+    queryFn: () => apiGet<import("../api/types").TaskDetailOut>(`/api/reviews/${reviewId}`),
+    enabled: Boolean(reviewId),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+
   function toggleCollapsed() {
     const next = collapsed ? "expanded" : "collapsed";
     localStorage.setItem("review.sidebar", next);
@@ -77,9 +88,12 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   const segments = location.pathname
     .split("/")
     .filter(Boolean)
-    .map((segment, index) => index === 1 && projectId === segment
-      ? project?.name ?? "项目详情"
-      : CRUMB_LABELS[segment] ?? decodeURIComponent(segment));
+    .map((segment, index) => {
+      if (index === 1 && projectId === segment) return project?.name ?? "项目详情";
+      if (index === 1 && reviewId === segment)
+        return reviewTask ? taskDisplayTitle(reviewTask) : "评审报告";
+      return CRUMB_LABELS[segment] ?? decodeURIComponent(segment);
+    });
   const crumbs =
     location.pathname === "/home" || location.pathname === "/"
       ? ["主页"]

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Space, Typography } from "antd";
-import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { Alert, Segmented, Space, Typography } from "antd";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiGet } from "../../../api/client";
 import type { ProjectDetail } from "../../../api/types";
 import { ForbiddenPage, NotFoundPage } from "../../../app/FallbackPages";
@@ -20,7 +20,7 @@ const SECTIONS = [
   { key: "webhooks", label: "Webhook" },
 ];
 
-/** 项目设置：6 区块子导航，Member 只读。 */
+/** 项目设置：顶栏承载面包屑；内容区 Segmented 承载 6 区块子导航，Member 只读。 */
 export function SettingsPage() {
   const { id } = useParams();
 
@@ -28,6 +28,8 @@ export function SettingsPage() {
 }
 
 function SettingsBody({ projectId }: { projectId: string }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const {
     data: project,
     error,
@@ -53,16 +55,11 @@ function SettingsBody({ projectId }: { projectId: string }) {
     );
   }
 
+  const activeSection =
+    SECTIONS.find((section) => location.pathname.endsWith(`/${section.key}`))?.key ?? "general";
+
   return (
     <div>
-      <Typography.Paragraph style={{ marginBottom: 10 }}>
-        <Link to="/home">主页</Link>
-        {" / "}
-        <Link to="/projects">项目</Link>
-        {" / "}
-        <Typography.Text strong>{project.name}</Typography.Text>
-        {" / 设置"}
-      </Typography.Paragraph>
       {project.role === "member" && (
         <Typography.Paragraph>
           <Typography.Text type="secondary">
@@ -70,17 +67,19 @@ function SettingsBody({ projectId }: { projectId: string }) {
           </Typography.Text>
         </Typography.Paragraph>
       )}
-      <Space>
-        {SECTIONS.map((section) => (
-          <Link
-            key={section.key}
-            to={`/projects/${projectId}/settings/${section.key}`}
-          >
-            {section.label}
-          </Link>
-        ))}
+      <Space style={{ marginBottom: 16 }} wrap>
+        <Segmented
+          value={activeSection}
+          onChange={(value) =>
+            navigate(`/projects/${projectId}/settings/${value as string}${location.search}`)
+          }
+          options={SECTIONS.map((section) => ({
+            value: section.key,
+            label: section.label,
+          }))}
+        />
       </Space>
-      <div style={{ marginTop: 16 }}>
+      <div>
         <SectionRouter
           key={project.id}
           projectId={project.id}

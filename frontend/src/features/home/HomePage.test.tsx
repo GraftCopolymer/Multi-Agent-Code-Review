@@ -26,7 +26,7 @@ function row(overrides: Partial<TaskViewItem>): TaskViewItem {
     trigger: "manual",
     source: "snippet",
     target_kind: "snippet",
-    target_object_key: "片段 def refund(order): …",
+    target_object_key: "def refund(order):\n    return charge(order)",
     target_version: "local",
     state: "completed",
     conclusion: "yellow",
@@ -71,12 +71,12 @@ beforeEach(() => {
 describe("HomePage", () => {
   it("renders aggregated task rows from the feed", async () => {
     apiGet.mockResolvedValue({
-      items: [row({}), row({ task_id: "2", target_object_key: "上传文件", conclusion: "green", state: "completed" })],
+      items: [row({}), row({ task_id: "2", target_object_key: "upload.py", conclusion: "green", state: "completed" })],
       total: 2,
     });
     renderHome();
-    expect(await screen.findByText("片段 def refund(order): …")).toBeInTheDocument();
-    expect(screen.getByText("上传文件")).toBeInTheDocument();
+    expect(await screen.findByText("片段 · def refund(order):")).toBeInTheDocument();
+    expect(screen.getByText("片段 · upload.py")).toBeInTheDocument();
     const stamps = screen.getAllByTestId("verdict-stamp").map((s) => s.textContent);
     expect(stamps).toEqual(["YELLOW", "GREEN"]);
   });
@@ -111,7 +111,7 @@ describe("HomePage", () => {
     });
     renderHome("/home?limit=2&offset=2");
 
-    await screen.findAllByText("片段 def refund(order): …");
+    await screen.findAllByText("片段 · def refund(order):");
     // offset=2 且 limit=2 → 第三页按钮可点；直接从 URL 参数验证查询
     const prev = screen.getByText("上一页").closest("button");
     expect(prev?.disabled).toBe(false);

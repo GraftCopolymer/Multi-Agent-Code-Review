@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -73,7 +74,7 @@ beforeEach(() => {
             trigger: "manual",
             source: "snippet",
             target_kind: "snippet",
-            target_object_key: "片段 def refund(order): …",
+            target_object_key: "def refund(order):\n    return charge(order)",
             target_version: "local",
             state: "completed",
             conclusion: "yellow",
@@ -91,35 +92,32 @@ beforeEach(() => {
 });
 
 describe("ProjectPage", () => {
-  it("renders URL-based project tab links", async () => {
-    renderAt("/projects/p1/tasks");
-    await screen.findByText("支付服务");
+  it("switches tabs via URL and updates the URL on tab click", async () => {
+    const user = userEvent.setup();
+    renderAt("/projects/p1/new");
+    await screen.findByText("发起评审表单", {}, { timeout: 3000 });
+    expect(screen.getByRole("tab", { name: "发起评审" })).toHaveAttribute("aria-selected", "true");
 
-    expect(screen.getByRole("link", { name: "发起评审" })).toHaveAttribute(
-      "href",
-      "/projects/p1/new",
-    );
+    await user.click(screen.getByRole("tab", { name: "任务历史" }));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "任务历史" })).toHaveAttribute("aria-selected", "true");
+    });
   });
 
-  it("renders breadcrumb with project name and three tabs", async () => {
+  it("renders project tabs with active task-history tab", async () => {
     renderAt("/projects/p1/tasks");
 
-    expect(await screen.findByText("支付服务")).toBeInTheDocument();
-    // 面包屑：主页 / 项目 / 支付服务
-    const crumbs = screen.getAllByText("主页");
-    expect(crumbs.length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("项目").length).toBeGreaterThanOrEqual(1);
-    // tabs
-    expect(screen.getByText("任务历史")).toBeInTheDocument();
-    expect(screen.getByText("发起评审")).toBeInTheDocument();
-    expect(screen.getByText("设置")).toBeInTheDocument();
+    // Tabs：任务历史 / 发起评审 / 设置（顶栏面包屑由 AppShell 承载，此处不再重复）
+    expect(await screen.findByRole("tab", { name: "任务历史" }, { timeout: 3000 })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "发起评审" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "设置" })).toBeInTheDocument();
     // 任务历史内容
-    expect(await screen.findByText("片段 def refund(order): …")).toBeInTheDocument();
+    expect(await screen.findByText("片段 · def refund(order):")).toBeInTheDocument();
   });
 
   it("requests the task history page named by the URL", async () => {
     renderAt("/projects/p1/tasks?limit=10&offset=20");
-    await screen.findByText("片段 def refund(order): …");
+    await screen.findByText("片段 · def refund(order):");
 
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith("/api/projects/p1/reviews", { limit: 10, offset: 20 });

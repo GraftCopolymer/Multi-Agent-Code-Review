@@ -1,10 +1,10 @@
-import { Button, Input, Select, Space, Typography, theme } from "antd";
+import { Input, Select, Space, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
-import { TaskFeed } from "../reviews/TaskFeed";
+import { FilterPills, TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
 import { useTasks, type TaskFeedParams } from "../reviews/useTasks";
 
 const STATUS_OPTIONS = [
@@ -79,7 +79,7 @@ export function TasksPage() {
       <Typography.Title level={4} style={{ marginTop: 0 }}>
         全部任务
       </Typography.Title>
-      <Space wrap style={{ marginBottom: 14 }}>
+      <Space wrap style={{ marginBottom: 14 }} size={14}>
         <Select
           placeholder="全部项目"
           allowClear
@@ -91,21 +91,17 @@ export function TasksPage() {
             label: project.name,
           }))}
         />
-        <Select
-          placeholder="全部状态"
-          allowClear
-          style={{ minWidth: 150 }}
-          value={status}
-          onChange={(value) => patch({ status: value ?? undefined, offset: "0" })}
-          options={STATUS_OPTIONS}
+        <FilterPills
+          label="状态"
+          value={status ?? "all"}
+          onChange={(value) => patch({ status: value === "all" ? undefined : value, offset: "0" })}
+          options={[{ value: "all", label: "全部" }, ...STATUS_OPTIONS]}
         />
-        <Select
-          placeholder="全部结论"
-          allowClear
-          style={{ minWidth: 150 }}
-          value={verdict}
-          onChange={(value) => patch({ verdict: value ?? undefined, offset: "0" })}
-          options={VERDICT_OPTIONS}
+        <FilterPills
+          label="结论"
+          value={verdict ?? "all"}
+          onChange={(value) => patch({ verdict: value === "all" ? undefined : value, offset: "0" })}
+          options={[{ value: "all", label: "全部" }, ...VERDICT_OPTIONS]}
         />
         <Input
           placeholder="搜索目标（PR / 文件 / 片段）"
@@ -115,7 +111,6 @@ export function TasksPage() {
           style={{ width: 240 }}
           allowClear
         />
-        <Button onClick={search}>搜索</Button>
       </Space>
       <TaskFeed
         items={data?.items ?? []}
@@ -130,35 +125,6 @@ export function TasksPage() {
           />
         }
       />
-    </div>
-  );
-}
-
-function TaskListPagination({
-  total,
-  limit,
-  offset,
-  onPage,
-}: {
-  total: number;
-  limit: number;
-  offset: number;
-  onPage: (offset: number) => void;
-}) {
-  const page = Math.floor(offset / limit) + 1;
-  const pages = Math.max(1, Math.ceil(total / limit));
-  const { token } = theme.useToken();
-  return (
-    <div style={{ textAlign: "center", padding: 10 }}>
-      <Button size="small" disabled={page <= 1} onClick={() => onPage(offset - limit)}>
-        上一页
-      </Button>
-      <span style={{ margin: "0 12px", color: token.colorTextSecondary, fontSize: 12 }}>
-        第 {page} / {pages} 页 · 共 {total} 条
-      </span>
-      <Button size="small" disabled={page >= pages} onClick={() => onPage(offset + limit)}>
-        下一页
-      </Button>
     </div>
   );
 }
