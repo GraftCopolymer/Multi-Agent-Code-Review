@@ -39,7 +39,7 @@ export function HomePage() {
     limit,
     offset,
   };
-  const { data, isFetching } = useTasks(feedParams);
+  const { data, isFetching, isError, refetch } = useTasks(feedParams);
 
   function patch(next: Record<string, string>) {
     const search = new URLSearchParams(params);
@@ -78,6 +78,8 @@ export function HomePage() {
       <TaskFeed
         items={data?.items ?? []}
         loading={isFetching}
+        error={isError}
+        onRetry={() => void refetch()}
         emptyHint={
           <div style={{ padding: "16px 0" }}>
             <div>该范围内没有评审任务</div>

@@ -1,4 +1,4 @@
-import { Button, Input, Spin, theme } from "antd";
+import { Alert, Button, Empty, Input, Skeleton, theme } from "antd";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { TaskViewItem } from "../../api/types";
@@ -88,26 +88,85 @@ export function TaskListPagination({
   );
 }
 
+/** 加载骨架：模拟账目行（印章块 + 标题 + 次级行），避免加载时版面跳动 */
+function TaskFeedSkeleton({ count = 3 }: { count?: number }) {
+  const { token } = theme.useToken();
+  return (
+    <div
+      role="status"
+      aria-label="正在加载评审任务"
+      style={{
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: 8,
+        padding: "2px 16px",
+      }}
+    >
+      {Array.from({ length: count }, (_, index) => (
+        <div
+          key={index}
+          style={{
+            padding: "14px 0",
+            borderBottom:
+              index < count - 1 ? `1px solid ${token.colorBorderSecondary}` : undefined,
+          }}
+        >
+          <Skeleton
+            active
+            title={false}
+            avatar={{ shape: "square", size: 36 }}
+            paragraph={{ rows: 2, width: ["45%", "30%"] }}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function TaskFeed({
   items,
   loading,
+  error,
+  onRetry,
   emptyHint,
   pagination,
 }: {
   items: TaskViewItem[];
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   emptyHint: ReactNode;
   pagination: ReactNode;
 }) {
   const { token } = theme.useToken();
   if (loading) {
-    return <Spin style={{ display: "block", margin: "40px auto" }} />;
+    return <TaskFeedSkeleton />;
+  }
+  // 首屏加载失败不再静默渲染成空列表（error-recovery：给明确原因 + 重试路径）
+  if (error && items.length === 0) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title="评审任务读取失败"
+        description="可能是网络或服务暂时不可用，稍后可重试。"
+        style={{ margin: "24px 0" }}
+        action={
+          onRetry ? (
+            <Button size="small" onClick={onRetry}>
+              重试
+            </Button>
+          ) : undefined
+        }
+      />
+    );
   }
   if (items.length === 0) {
     return (
-      <div style={{ padding: "32px 0", color: token.colorTextSecondary, textAlign: "center" }}>
-        {emptyHint}
-      </div>
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={<span style={{ color: token.colorTextSecondary }}>{emptyHint}</span>}
+        style={{ padding: "24px 0" }}
+      />
     );
   }
   return (

@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Modal, Upload, Typography } from "antd";
+import { Alert, Button, Card, Input, Modal, Skeleton, Upload, Typography } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
@@ -92,7 +92,11 @@ export function RulesSection({
 
   return (
     <div style={{ maxWidth: 560 }}>
-      {isPending && <Typography.Text>加载中…</Typography.Text>}
+      {isPending && (
+        <div role="status" aria-label="正在加载团队规范">
+          <Skeleton active title={{ width: "28%" }} paragraph={{ rows: 3, width: ["70%", "58%", "46%"] }} />
+        </div>
+      )}
       {loadError && <Alert type="error" title={loadError.message} />}
       {error && <Alert type="error" title={error} />}
       {!readOnly && params.has("delete") && (

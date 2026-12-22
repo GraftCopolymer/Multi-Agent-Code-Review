@@ -134,7 +134,7 @@ export function ResultPage() {
   }
 
   if (resultQuery.isPending)
-    return <Spin style={{ display: "block", margin: "60px auto" }} />;
+    return <Spin tip="正在读取报告…" style={{ display: "block", margin: "60px auto" }} />;
   if (resultQuery.isError || !result) {
     const error = resultQuery.error as ApiError;
     return (
@@ -313,7 +313,7 @@ export function ResultPage() {
         open={detailOpen}
         onClose={() => openDrawer("detail", false)}
       >
-        {taskQuery.isPending && <Spin />}
+        {taskQuery.isPending && <Spin tip="正在读取任务详情…" />}
         {taskQuery.isError && (
           <Alert
             type="error"

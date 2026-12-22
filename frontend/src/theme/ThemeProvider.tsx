@@ -1,4 +1,4 @@
-import { theme as antdTheme, ConfigProvider } from "antd";
+import { theme as antdTheme, App as AntdApp, ConfigProvider } from "antd";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ThemeContext, type ResolvedTheme, type ThemeMode } from "./context";
 import { darkTokens, lightTokens } from "./tokens";
@@ -88,7 +88,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           },
         }}
       >
-        {children}
+        {/* antd App：全局 message/Modal 上下文（App.useApp） */}
+        <AntdApp>{children}</AntdApp>
       </ConfigProvider>
     </ThemeContext.Provider>
   );

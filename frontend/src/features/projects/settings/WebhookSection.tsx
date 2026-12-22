@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Modal, Tag, Typography } from "antd";
+import { Alert, Button, Card, Modal, Popconfirm, Skeleton, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -91,7 +91,9 @@ export function WebhookSection({
   return (
     <div style={{ maxWidth: 560 }}>
       {(info.isPending || deliveries.isPending) && (
-        <Typography.Text>加载中…</Typography.Text>
+        <div role="status" aria-label="正在加载 Webhook 信息">
+          <Skeleton active title={{ width: "30%" }} paragraph={{ rows: 3, width: ["75%", "60%", "45%"] }} />
+        </div>
       )}
       {(info.error || deliveries.error) && (
         <Alert
@@ -109,20 +111,38 @@ export function WebhookSection({
           )}
         </Typography.Text>
         <div style={{ marginTop: 8 }}>
-          {!readOnly && (
-            <Button loading={busy} onClick={() => void rotate()}>
-              生成 / 重置 Secret
-            </Button>
-          )}
+          {!readOnly &&
+            (info.data?.enabled ? (
+              // 已启用的 webhook 重置 secret 会使旧密钥立即失效，需确认
+              <Popconfirm
+                title="重置 Secret？"
+                description="旧 Secret 立即失效，需同步更新发送端配置。"
+                okText="确认重置"
+                cancelText="取消"
+                onConfirm={() => void rotate()}
+                disabled={busy}
+              >
+                <Button loading={busy}>生成 / 重置 Secret</Button>
+              </Popconfirm>
+            ) : (
+              <Button loading={busy} onClick={() => void rotate()}>
+                生成 / 重置 Secret
+              </Button>
+            ))}
           {!readOnly && info.data?.enabled && (
-            <Button
+            <Popconfirm
+              title="停用 Webhook？"
+              description="停用后 GitHub 回调将被拒绝，投递记录保留。"
+              okText="确认停用"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => void disable()}
               disabled={busy}
-              danger
-              style={{ marginLeft: 10 }}
-              onClick={() => void disable()}
             >
-              停用
-            </Button>
+              <Button disabled={busy} danger style={{ marginLeft: 10 }}>
+                停用
+              </Button>
+            </Popconfirm>
           )}
           {readOnly && (
             <Typography.Text type="secondary">只读访问</Typography.Text>

@@ -37,7 +37,7 @@ export function TasksPage() {
     limit,
     offset,
   };
-  const { data, isFetching } = useTasks(feedParams);
+  const { data, isFetching, isError, refetch } = useTasks(feedParams);
 
   const { data: projects } = useQuery({
     queryKey: ["projects", "for-filter"],
@@ -115,6 +115,8 @@ export function TasksPage() {
       <TaskFeed
         items={data?.items ?? []}
         loading={isFetching}
+        error={isError}
+        onRetry={() => void refetch()}
         emptyHint={<div>没有匹配的评审任务。<Link to="/quick-reviews?new=1">发起快速评审</Link>或调整筛选。</div>}
         pagination={
           <TaskListPagination

@@ -121,7 +121,7 @@ export function ExecutionPage() {
             </Button>
           </Typography.Text>
         )}
-        {status === "connecting" && <Spin />}
+        {status === "connecting" && <Spin tip="正在连接执行流…" />}
         {!terminal && !failed && status !== "error" && (
           <Button disabled={cancelling} onClick={() => void cancel()}>{cancelling ? "正在取消…" : "终止评审"}</Button>
         )}

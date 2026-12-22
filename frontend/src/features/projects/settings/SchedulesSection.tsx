@@ -8,6 +8,7 @@ import {
   Select,
   Space,
   Switch,
+  Skeleton,
   Tag,
   Typography,
 } from "antd";
@@ -127,7 +128,11 @@ export function SchedulesSection({
       ) : (
         <Button onClick={() => address("create", "1")}>创建定时计划</Button>
       )}
-      {schedules.isPending && <Typography.Text>加载中…</Typography.Text>}
+      {schedules.isPending && (
+        <div role="status" aria-label="正在加载定时计划">
+          <Skeleton active title={{ width: "25%" }} paragraph={{ rows: 3, width: ["72%", "58%", "50%"] }} />
+        </div>
+      )}
       {(error || schedules.error) && (
         <Alert type="error" title={error || schedules.error?.message} />
       )}
@@ -216,7 +221,7 @@ export function SchedulesSection({
         open={!!runsFor}
         onClose={() => address("runs")}
       >
-        {runs.isFetching && <Typography.Text>加载中…</Typography.Text>}
+        {runs.isFetching && <Skeleton active title={false} paragraph={{ rows: 2 }} />}
         {runs.error && <Alert type="error" title={runs.error.message} />}
         {!runs.isFetching && !runs.error && runs.data?.length === 0 && (
           <Typography.Text>尚无记录</Typography.Text>

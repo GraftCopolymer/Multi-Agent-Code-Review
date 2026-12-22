@@ -219,11 +219,11 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
           type="error"
           showIcon
           style={{ marginTop: 12, marginBottom: 8 }}
-          message={uploadError}
+          title={uploadError}
         />
       )}
       {error && (
-        <Alert type="error" showIcon style={{ marginBottom: 8 }} message={error} />
+        <Alert type="error" showIcon style={{ marginBottom: 8 }} title={error} />
       )}
       <div style={{ marginTop: 12 }}>
         <Button type="primary" loading={submitting} onClick={() => void submit()}>

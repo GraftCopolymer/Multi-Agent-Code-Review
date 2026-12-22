@@ -76,7 +76,8 @@ describe("ProjectListPage", () => {
     expect(screen.getByText(/octocat\/demo/)).toBeInTheDocument();
     expect(screen.getByText(/规范 v3/)).toBeInTheDocument();
     expect(screen.getByText(/2 个任务/)).toBeInTheDocument();
-    expect(screen.getByText(/最近任务：🟡/)).toBeInTheDocument();
+    expect(screen.getAllByText(/最近任务：/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByLabelText(/最近判定 YELLOW/)).toBeInTheDocument();
     expect(screen.getByText(/Owner/)).toBeInTheDocument();
   });
 
