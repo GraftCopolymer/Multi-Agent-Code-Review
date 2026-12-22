@@ -83,9 +83,11 @@ git diff --no-color --find-renames "$merge_base" "$head_sha"
 - 现有 diff 解析器（`ingestion/diff.py`）不受影响：本地 `git diff` 产出的仍是 unified diff。
 - 私有仓库：无 blob 克隆与 fetch 走同一凭证注入通道（`prepare_repository` 现方案）。
 
-## 待办
+## 已实现记录（原待办：超长 diff 文本无输入上限）
 
-### 超长 diff 文本无输入上限（未实现）
+> **状态**：本节原为待办，已实现并合入——`truncate_diff` 接入 worker（hunk 级取舍），`ReviewResult.input_budget/input_truncated/input_ratio` 与报告截断标注齐备（核实记录见 `docs/deferred-items.md`"已闭环记录"）。以下保留当时的分析与修复方向，仅作设计溯源。
+
+### 超长 diff 文本无输入上限
 
 **现状**：`snapshot.raw_input` 承载 GitHub diff 全文，原样进入 `ReviewContext` 并被模板嵌入每份提示词；`max_context_bytes` 只约束文件块与语法块等**补充上下文**，最主要的 token 消耗源不受任何预算控制。四个评审 Agent 加仲裁，同一份 diff 嵌入 5 份提示词。
 

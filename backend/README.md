@@ -140,5 +140,5 @@ uv run python scripts/accept_hot_reload.py --output runtime/exports/hot-reload-a
 ## 说明
 
 - 数据库迁移通过 Alembic 管理（`alembic.ini` + `migrations/`）。
-- 定时评审（任务 12）与 GitHub Webhook（任务 13）已实现：计划与投递记录的 API、`ScheduleRunner.tick` 到期处置（`created/skipped_unchanged/skipped_running/baseline_error`）、Webhook 验签与只追加投递簿记、运行中任务的热更新（fetch/switch 分离、per-agent worktree、轮末驻留检查点、验收新鲜度检查、单槽合并、上限溢出补建；架构重设计决议见 `docs/tasks-12-13-decisions.md`"热更新架构重设计决议"节，完整方案与验收记录见 `docs/deferred-items.md`）。
-- **热更新状态为单进程内存态（已知局限）**：pending head、代次、reload 日志与驻留状态均不落库；进程重启后运行中任务按恢复语义标记为 `RUNNING → FAILED`，未消费的变更不会自动补建（下一次同 head 的 Webhook 投递会经完成比较重新建任务）。此局限需在论文"局限"一节如实说明（TODO-4）；待处理 head 落库以便重启后补建的方案仍在评估中。
+- 定时评审（任务 12）与 GitHub Webhook（任务 13）已实现：计划与投递记录的 API、`ScheduleRunner.tick` 到期处置（`created/skipped_unchanged/skipped_running/baseline_error`）、Webhook 验签与只追加投递簿记、运行中任务的热更新（fetch/switch 分离、per-agent worktree、轮末驻留检查点、验收新鲜度检查、单槽合并、上限溢出补建；架构重设计决议见 `docs/tasks-12-13-decisions.md`"热更新架构重设计决议"节，完整方案与验收记录见 `docs/hot-reload-redesign.md`）。
+- **热更新状态为单进程内存态（已知局限）**：pending head、代次、reload 日志与驻留状态均不落库；进程重启后运行中任务按恢复语义标记为 `RUNNING → FAILED`，未消费的变更不会自动补建（下一次同 head 的 Webhook 投递会经完成比较重新建任务）。此局限需在论文"局限"一节如实说明（TODO-4）；待处理 head 落库以便重启后补建的方案仍在评估中（跟踪于 `docs/deferred-items.md`，唯一待办记录文档）。
