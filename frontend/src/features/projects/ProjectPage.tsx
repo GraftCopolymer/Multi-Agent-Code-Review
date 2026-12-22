@@ -1,14 +1,16 @@
-import { Space, Typography } from "antd";
+import { Tabs, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { Link, NavLink, Outlet, useParams, useSearchParams } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ForbiddenPage, NotFoundPage } from "../../app/FallbackPages";
 import { apiGet } from "../../api/client";
 import type { Paginated, ProjectDetail, TaskOut } from "../../api/types";
 import { TaskFeed, TaskListPagination } from "../reviews/TaskFeed";
 
-/** 项目页：面包屑 + URL 驱动的任务历史 / 发起评审 / 设置页签。 */
+/** 项目页：顶栏承载面包屑；内容区 Tabs 承载任务历史 / 发起评审 / 设置。 */
 export function ProjectPage() {
   const { id } = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { data: project, error, isLoading } = useQuery({
     queryKey: ["project", id],
     queryFn: () => apiGet<ProjectDetail>(`/api/projects/${id}`),
@@ -25,20 +27,26 @@ export function ProjectPage() {
       : <div><NotFoundPage /><Typography.Text type="danger">{detail ?? "项目不存在"}</Typography.Text></div>;
   }
 
+  const activeKey = location.pathname.includes("/settings")
+    ? "settings"
+    : location.pathname.endsWith("/new")
+      ? "new"
+      : "tasks";
+  const base = `/projects/${project.id}`;
+
   return (
     <div>
-      <Typography.Paragraph style={{ marginBottom: 10 }}>
-        <Link to="/home">主页</Link>
-        {" / "}
-        <Link to="/projects">项目</Link>
-        {" / "}
-        <Typography.Text strong>{project.name}</Typography.Text>
-      </Typography.Paragraph>
-      <Space style={{ marginBottom: 16 }}>
-        <NavLink to={`/projects/${project.id}/tasks`}>任务历史</NavLink>
-        <NavLink to={`/projects/${project.id}/new`}>发起评审</NavLink>
-        <NavLink to={`/projects/${project.id}/settings/general`}>设置</NavLink>
-      </Space>
+      <Tabs
+        activeKey={activeKey}
+        onChange={(key) =>
+          navigate(key === "settings" ? `${base}/settings/general` : `${base}/${key}`)
+        }
+        items={[
+          { key: "tasks", label: "任务历史" },
+          { key: "new", label: "发起评审" },
+          { key: "settings", label: "设置" },
+        ]}
+      />
       <Outlet />
     </div>
   );

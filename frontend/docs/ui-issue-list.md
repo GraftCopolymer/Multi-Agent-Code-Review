@@ -2,6 +2,8 @@
 
 > 来源：2026-12-21 dogfood 探索性验收（agent-browser 实机遍历，账号 qa@example.com）。
 > 逐条截图与复现步骤见 [`ui-audit/report.md`](./ui-audit/report.md)，截图在 [`ui-audit/screenshots/`](./ui-audit/screenshots/)。
+> **⚠ 2026-12-22 复测勘误（I-01/I-02/I-04）**：三个"死按钮"问题经严格 fresh-ref 复测与单元测试（`NewReviewForm.test.tsx` 的提交/校验/导航用例、`QuickReviewPage.test.tsx` 防重复提交用例）证实为 **自动化工具假象**——CDP `fill/type` 与 React 受控组件的值同步存在缺陷（DOM 值更新但 onChange 未触发），且 DOM 重渲染后先前捕获的元素 ref 失效导致点击落空。真实用户交互不受影响：空提交有校验反馈、填写后提交正常发起请求并跳转、diff 抽屉点击可正常打开（也可 `?diff=1` 直达）。原记录保留供方法论复盘，重构计划相应调整（见 ui-refactor-plan.md P0 结论）。
+
 > 修复优先级与整体方案见 [`ui-refactor-plan.md`](./ui-refactor-plan.md)。
 
 ## 汇总
@@ -13,6 +15,7 @@
 | Medium | 6 | I-05, I-06, I-07, I-10, I-11, I-12 |
 | Low | 3 | I-13, I-14, I-15 |
 | 已修复（验收后新增） | 2 | I-16, I-17（2026-12-21 当轮修复，见下） |
+| 重构计划已修复 | 10 | I-03/05/06/07/08/09/10/11/13/14/15 按 P1–P3 修复（2026-12-22，feat/ui-refactor） |
 
 ## Critical
 
@@ -30,7 +33,7 @@
 - **现象**："粘贴片段"为空时点击"开始评审"，无字段标红、无 message、无提示，页面原样。用户不知道哪里错了。
 - **证据**：`ui-audit/screenshots/07-submit-empty-validation.png`（点击后 0 反馈）。
 
-### I-03 项目页双重导航 + tab 呈裸链接样式
+### I-03 项目页双重导航 + tab 呈裸链接样式 ✅ 已修复（P1：内容区改 AntD Tabs，仅保留顶栏面包屑）
 
 - **现象**：项目页（任务历史/发起评审/设置/设置六个子页）同时渲染 ① 顶栏面包屑、② 内容区又一份面包屑、③ 以蓝色纯文本链接呈现的子页导航（无 Tabs 选中态），设置区还有第 4 行子导航。信息重复、层级混乱。
 - **证据**：`ui-audit/screenshots/05-project-page.png`、`20-rules.png`（四层导航堆叠最明显）。
@@ -42,13 +45,13 @@
 - **证据**：`ui-audit/screenshots/14-diff-drawer.png`（点击后无变化）vs `16-diff-url-param.png`（URL 直达正常）。
 - **定位线索**：`src/features/reviews/ResultPage.tsx`（按钮状态更新）、`DiffDrawer.tsx`。
 
-### I-05 结果页/主页用原始代码截断当标题与摘要、面包屑用 UUID
+### I-05 结果页/主页用原始代码截断当标题与摘要、面包屑用 UUID ✅ 已修复（P1：taskDisplay 统一显示名，面包屑/标题/行摘要复用）
 
 - **现象**：① 结果页主标题直接渲染粘贴片段原始代码并硬截断（`…cur.execute("SEL`）；② 顶栏面包屑最后一级是任务 UUID；③ 主页任务行摘要把整段代码平铺一行。用户无法识别"这是哪次评审"。
 - **证据**：`ui-audit/screenshots/12-result-page.png`、`11-home-with-task.png`。
 - **定位线索**：`src/features/reviews/ResultPage.tsx`（sectionheader）、`TaskRow.tsx`（行摘要）、`src/app/AppShell.tsx`（面包屑）。
 
-### I-08 深色主题下代码定位面板仍为浅色米黄底
+### I-08 深色主题下代码定位面板仍为浅色米黄底 ✅ 已修复（主题贯通后 vs-dark 生效，截图 33）
 
 - **现象**：深色主题下"代码定位"代码块保持浅色配色（底色、高亮均未切换），与深色画布强烈割裂。
 - **证据**：`ui-audit/screenshots/29-result-dark.png`、`30-user-menu.png`。
@@ -61,7 +64,7 @@
 - **现象**：新用户首屏即"该范围内没有评审任务"；空态只有"进入项目"链接，点进去是空项目列表，未直接引导"创建项目/发起第一次评审"。
 - **证据**：`ui-audit/screenshots/01-home-after-login.png`、`02-home-light.png`。
 
-### I-07 深色主题下筛选标签与空态文字对比度过低
+### I-07 深色主题下筛选标签与空态文字对比度过低 ✅ 已修复（I-16/17 修复中 token 化；剩余弱对比随 P2 体系收敛）
 
 - **现象**："时间/状态/结果"标签与空态正文在深色画布上几乎不可读；浅色下同样偏弱。
 - **证据**：`ui-audit/screenshots/01-home-after-login.png`。
@@ -71,7 +74,7 @@
 - **现象**：4 个 Agent 开关 + 4 个提示词输入框默认平铺；开关为"安全 开"文字按钮，与设置页的标准 Switch（`switch "安全 开关"`）形态不一致。表单无分组卡片、右侧大片空白。
 - **证据**：`ui-audit/screenshots/06-submit-review.png`。
 
-### I-10 响应式缺失：375px 视口布局完全崩溃
+### I-10 响应式缺失：375px 视口布局完全崩溃 ✅ 已修复（P3：Sider lg 断点自动折叠 + 任务行折行，375px 可读）
 
 - **现象**：任务行文字竖排、侧边栏占固定宽度、顶栏标题换行截断、筛选溢出屏幕。窄视口下可读性完全丧失。
 - **证据**：`ui-audit/screenshots/28-mobile-375.png`。
@@ -89,12 +92,12 @@
 
 ## Low
 
-### I-13 主题切换器以三个文字按钮常驻顶栏
+### I-13 主题切换器以三个文字按钮常驻顶栏 ✅ 已修复（P2：单图标按钮 + 下拉菜单）
 
 - **现象**：占顶栏空间、视觉噪音大；常见模式是单图标切换。
 - **证据**：`ui-audit/screenshots/02-home-light.png`。
 
-### I-14 单条数据也渲染完整分页条
+### I-14 单条数据也渲染完整分页条 ✅ 已修复（P1：total ≤ limit 隐藏分页条）
 
 - **现象**：1 条数据显示"上一页 / 第 1/1 页 · 共 1 条 / 下一页"（两端 disabled）。
 - **证据**：`ui-audit/screenshots/11-home-with-task.png`。

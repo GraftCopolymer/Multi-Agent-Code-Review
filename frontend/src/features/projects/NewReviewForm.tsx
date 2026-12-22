@@ -1,4 +1,4 @@
-import { Button, Input, Radio, Select, Space, Typography, Upload } from "antd";
+import { Alert, Button, Collapse, Input, Radio, Select, Space, Switch, Typography, Upload } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { UploadFile } from "antd";
@@ -143,44 +143,56 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
         )}
       </Space>
 
-      <Typography.Paragraph strong style={{ marginTop: 20 }}>
-        本次策略覆盖（可选）
-      </Typography.Paragraph>
-      <Space wrap>
-        {AGENTS.map((agent) => {
-          const on = enabledAgents.includes(agent.key);
-          return (
-            <Button
-              key={agent.key}
-              size="small"
-              type={on ? "primary" : "text"}
-              onClick={() =>
-                setEnabledAgents((current) =>
-                  on ? current.filter((key) => key !== agent.key) : [...current, agent.key],
-                )
-              }
-            >
-              {agent.label} {on ? "开" : "关"}
-            </Button>
-          );
-        })}
-      </Space>
-      <Space orientation="vertical" style={{ width: "100%", marginTop: 8 }} size={6}>
-        {AGENTS.filter((agent) => enabledAgents.includes(agent.key)).map((agent) => (
-          <Input.TextArea
-            key={agent.key}
-            placeholder={`${agent.label} 临时提示词（留空用默认）`}
-            rows={2}
-            value={promptOverrides[agent.key] ?? ""}
-            onChange={(event) =>
-              setPromptOverrides((current) => ({
-                ...current,
-                [agent.key]: event.target.value,
-              }))
-            }
-          />
-        ))}
-      </Space>
+      <Collapse
+        ghost
+        style={{ marginTop: 20 }}
+        items={[
+          {
+            key: "strategy",
+            label: "高级选项：本次策略覆盖（可选）",
+            children: (
+              <div style={{ display: "grid", gap: 12 }}>
+                {AGENTS.map((agent) => {
+                  const on = enabledAgents.includes(agent.key);
+                  return (
+                    <div key={agent.key}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <Switch
+                          checked={on}
+                          aria-label={`${agent.label} 开关`}
+                          onChange={(checked) =>
+                            setEnabledAgents((current) =>
+                              checked
+                                ? [...current, agent.key]
+                                : current.filter((key) => key !== agent.key),
+                            )
+                          }
+                        />
+                        <span>{agent.label}</span>
+                      </div>
+                      {on && (
+                        <Input.TextArea
+                          aria-label={`${agent.label} 临时提示词`}
+                          placeholder={`${agent.label} 临时提示词（留空用默认）`}
+                          rows={2}
+                          style={{ marginTop: 6 }}
+                          value={promptOverrides[agent.key] ?? ""}
+                          onChange={(event) =>
+                            setPromptOverrides((current) => ({
+                              ...current,
+                              [agent.key]: event.target.value,
+                            }))
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ),
+          },
+        ]}
+      />
       <Typography.Paragraph style={{ marginTop: 16 }}>
         上下文等级：
         <Select
@@ -202,8 +214,17 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
         )}
       </Typography.Paragraph>
 
-      {uploadError && <Typography.Text type="danger" style={{ display: "block" }}>{uploadError}</Typography.Text>}
-      {error && <Typography.Text type="danger">{error}</Typography.Text>}
+      {uploadError && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginTop: 12, marginBottom: 8 }}
+          message={uploadError}
+        />
+      )}
+      {error && (
+        <Alert type="error" showIcon style={{ marginBottom: 8 }} message={error} />
+      )}
       <div style={{ marginTop: 12 }}>
         <Button type="primary" loading={submitting} onClick={() => void submit()}>
           开始评审

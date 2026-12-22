@@ -1,9 +1,12 @@
 import {
+  DesktopOutlined,
   FileDoneOutlined,
   HomeOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  MoonOutlined,
   ProjectOutlined,
+  SunOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -12,6 +15,7 @@ import { Avatar, Button, Dropdown, Layout, Menu, Space, theme as antdTheme } fro
 import { useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { apiGet, apiPost, setToken } from "../api/client";
+import { taskDisplayTitle } from "../features/reviews/taskDisplay";
 import { useSession } from "./auth";
 import { useTheme } from "../theme/context";
 
@@ -57,6 +61,16 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
     retry: false,
   });
 
+  // 评审页面包屑：用任务显示名替换 UUID（与结果页共享查询缓存）
+  const reviewId = location.pathname.match(/^\/reviews\/([^/]+)/)?.[1];
+  const { data: reviewTask } = useQuery({
+    queryKey: ["review-task", reviewId],
+    queryFn: () => apiGet<import("../api/types").TaskDetailOut>(`/api/reviews/${reviewId}`),
+    enabled: Boolean(reviewId),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+
   function toggleCollapsed() {
     const next = collapsed ? "expanded" : "collapsed";
     localStorage.setItem("review.sidebar", next);
@@ -77,9 +91,12 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   const segments = location.pathname
     .split("/")
     .filter(Boolean)
-    .map((segment, index) => index === 1 && projectId === segment
-      ? project?.name ?? "项目详情"
-      : CRUMB_LABELS[segment] ?? decodeURIComponent(segment));
+    .map((segment, index) => {
+      if (index === 1 && projectId === segment) return project?.name ?? "项目详情";
+      if (index === 1 && reviewId === segment)
+        return reviewTask ? taskDisplayTitle(reviewTask) : "评审报告";
+      return CRUMB_LABELS[segment] ?? decodeURIComponent(segment);
+    });
   const crumbs =
     location.pathname === "/home" || location.pathname === "/"
       ? ["主页"]
@@ -94,6 +111,8 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         theme="light"
         width={168}
         collapsedWidth={48}
+        breakpoint="lg"
+        onBreakpoint={(broken) => setCollapsed(broken)}
         style={{ borderRight: `1px solid ${antdToken.colorBorderSecondary}` }}
       >
         <div
@@ -157,12 +176,24 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
             lineHeight: "44px",
           }}
         >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              minWidth: 0,
+              flex: "0 1 auto",
+              overflow: "hidden",
+              whiteSpace: "nowrap",
+            }}
+          >
           {crumbs.map((crumb, index) => (
             <span
               key={`${crumb}-${index}`}
               style={{
                 color: index === crumbs.length - 1 ? antdToken.colorText : antdToken.colorTextSecondary,
                 fontWeight: index === crumbs.length - 1 ? 600 : 400,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
               }}
             >
               {index > 0 && (
@@ -171,6 +202,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
               {crumb}
             </span>
           ))}
+          </div>
           <span style={{ marginLeft: "auto" }} />
           <Space>
             <ThemeSwitcher theme={theme} setTheme={setTheme} />
@@ -200,24 +232,25 @@ function ThemeSwitcher({
   theme: string;
   setTheme: (t: "light" | "dark" | "system") => void;
 }) {
+  const LABELS = { light: "浅色", dark: "深色", system: "跟随系统" } as const;
+  const icons = { light: <SunOutlined />, dark: <MoonOutlined />, system: <DesktopOutlined /> };
   return (
-    <Space size={4}>
-      {(
-        [
-          ["light", "浅色"],
-          ["dark", "深色"],
-          ["system", "跟随系统"],
-        ] as const
-      ).map(([value, label]) => (
-        <Button
-          key={value}
-          size="small"
-          type={theme === value ? "primary" : "text"}
-          onClick={() => setTheme(value)}
-        >
-          {label}
-        </Button>
-      ))}
-    </Space>
+    <Dropdown
+      trigger={["click"]}
+      menu={{
+        items: (Object.keys(LABELS) as (keyof typeof LABELS)[]).map((value) => ({
+          key: value,
+          icon: icons[value],
+          label: LABELS[value],
+        })),
+        selectable: true,
+        selectedKeys: [theme],
+        onClick: ({ key }) => setTheme(key as "light" | "dark" | "system"),
+      }}
+    >
+      <Button size="small" icon={icons[theme as keyof typeof icons]}>
+        {LABELS[theme as keyof typeof LABELS]}
+      </Button>
+    </Dropdown>
   );
 }

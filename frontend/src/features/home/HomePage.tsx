@@ -23,10 +23,10 @@ const VERDICT_OPTIONS = [
 ];
 const LIMIT = 50;
 
-/** 主页：最近评审任务聚合流（含快速评审），三组筛选 + 分页，状态全部在 URL。 */
+/** 主页：最近评审任务聚合流（含快速评审），三组筛选 + 分页，状态全部在 URL。默认展示全部时间。 */
 export function HomePage() {
   const [params, setParams] = useSearchParams();
-  const range = params.get("range") ?? "7d";
+  const range = params.get("range") ?? "all";
   const status = params.get("status") ?? "all";
   const verdict = params.get("verdict") ?? "all";
   const limit = Number(params.get("limit") ?? LIMIT);
@@ -79,12 +79,13 @@ export function HomePage() {
         items={data?.items ?? []}
         loading={isFetching}
         emptyHint={
-          <>
+          <div style={{ padding: "16px 0" }}>
             <div>该范围内没有评审任务</div>
-            <div style={{ marginTop: 6 }}>
-              调整筛选，或<Link to="/projects">进入项目</Link>发起一次评审
+            <div style={{ marginTop: 10, display: "flex", gap: 8, justifyContent: "center" }}>
+              <Link to="/projects">进入项目</Link>
+              <Link to="/quick-reviews?new=1">发起一次快速评审</Link>
             </div>
-          </>
+          </div>
         }
         pagination={
           <TaskListPagination

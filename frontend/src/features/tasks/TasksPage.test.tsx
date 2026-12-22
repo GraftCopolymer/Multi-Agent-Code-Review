@@ -67,7 +67,7 @@ beforeEach(() => {
           trigger: "manual",
           source: "snippet",
           target_kind: "snippet",
-          target_object_key: "片段 def refund(order): …",
+          target_object_key: "def refund(order):\n    return charge(order)",
           target_version: "local",
           state: "completed",
           conclusion: "yellow",
@@ -86,7 +86,7 @@ describe("TasksPage", () => {
   it("renders the full task library with project filter", async () => {
     renderTasks();
 
-    expect(await screen.findByText("片段 def refund(order): …")).toBeInTheDocument();
+    expect(await screen.findByText("片段 · def refund(order):")).toBeInTheDocument();
     expect(screen.getByText("全部任务")).toBeInTheDocument();
     // 项目下拉可筛选
     expect(screen.getAllByText("全部项目").length).toBeGreaterThanOrEqual(1);
@@ -94,7 +94,7 @@ describe("TasksPage", () => {
 
   it("passes project and keyword filters into the query", async () => {
     renderTasks("/tasks?project_id=22222222-2222-4222-8222-222222222222&q=refund");
-    await screen.findByText("片段 def refund(order): …");
+    await screen.findByText("片段 · def refund(order):");
 
     await waitFor(() => {
       const taskCalls = apiGet.mock.calls.filter(([p]) => p === "/api/tasks");
@@ -120,7 +120,7 @@ describe("TasksPage", () => {
 
   it("defaults to all time ranges", async () => {
     renderTasks();
-    await screen.findByText("片段 def refund(order): …");
+    await screen.findByText("片段 · def refund(order):");
 
     await waitFor(() => {
       const taskCalls = apiGet.mock.calls.filter(([p]) => p === "/api/tasks");

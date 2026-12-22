@@ -1,4 +1,5 @@
 import { theme } from "antd";
+import { taskDisplayTitle } from "./taskDisplay";
 import { Link } from "react-router-dom";
 import type { CSSProperties } from "react";
 import type { TaskViewItem } from "../../api/types";
@@ -40,16 +41,15 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
     已取消: { color: antdToken.colorTextSecondary, background: "transparent", border: antdToken.colorBorder },
   };
 
-  const title = item.is_quick
-    ? `快速评审 · ${item.target_object_key}`
-    : item.target_object_key;
+  const title = taskDisplayTitle(item);
 
   return (
     <div
       style={{
         display: "flex",
         alignItems: "center",
-        gap: 12,
+        flexWrap: "wrap",
+        gap: "10px 12px",
         padding: "11px 16px",
         borderBottom: `1px solid ${antdToken.colorBorderSecondary}`,
       }}

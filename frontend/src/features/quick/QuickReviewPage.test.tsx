@@ -95,6 +95,8 @@ describe("QuickReviewPage", () => {
 
     await screen.findByText("我的快速评审历史");
     expect(apiGet).toHaveBeenCalledWith("/api/quick-reviews", { limit: 10, offset: 20 });
+    // 数据加载完成后分页才渲染（单页时隐藏，见 I-14）
+    await screen.findByRole("button", { name: "下一页" });
     await userEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText("第 4 / 7 页 · 共 70 条")).toBeInTheDocument();
   });

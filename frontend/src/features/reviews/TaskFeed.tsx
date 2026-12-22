@@ -71,6 +71,8 @@ export function TaskListPagination({
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
   const { token } = theme.useToken();
+  // 单页容量以内：分页条没有信息价值，直接隐藏（I-14）
+  if (total <= limit) return null;
   return (
     <div style={{ textAlign: "center", padding: 10 }}>
       <Button size="small" disabled={page <= 1} onClick={() => onPage(offset - limit)}>

@@ -14,6 +14,7 @@ import { CodePanel } from "./CodePanel";
 import { DiffDrawer } from "./DiffDrawer";
 import { EvidenceRail } from "./EvidenceRail";
 import { VerdictSeal } from "./VerdictSeal";
+import { taskDisplayTitle } from "./taskDisplay";
 
 const agentLabels: Record<string, string> = {
   security: "安全",
@@ -163,7 +164,7 @@ export function ResultPage() {
         <VerdictSeal key={id} verdict={result.conclusion.verdict} />
         <div className="review-report-heading">
           <Typography.Title level={4} style={{ marginTop: 0 }}>
-            {taskQuery.data?.target_object_key ?? "评审报告"}
+            {taskQuery.data ? taskDisplayTitle(taskQuery.data) : "评审报告"}
           </Typography.Title>
           <div className="review-report-meta">
             <code>评审版本 {result.version}</code>
