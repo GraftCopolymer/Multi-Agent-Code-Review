@@ -8,6 +8,12 @@ const AGENT_LABELS: Record<string, string> = {
   performance: "性能",
   conformance: "规范符合度",
 };
+const AGENT_DESCRIPTIONS: Record<string, string> = {
+  security: "检查输入校验、注入风险、敏感信息泄露以及权限与鉴权问题。",
+  logic_boundary: "检查空值、异常路径、循环边界、状态一致性与并发竞态。",
+  performance: "检查重复计算、N+1 查询、不必要 I/O、算法复杂度与资源泄漏。",
+  conformance: "检查命名、日志、错误码、目录结构以及项目规范文档的符合度。",
+};
 const AGENTS_LIST = [
   "security",
   "logic_boundary",
@@ -57,25 +63,42 @@ export function GeneralForm({
   }
   return (
     <div style={{ maxWidth: 560 }}>
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 18 }}>
+        四个 Agent 会分别从安全、逻辑与边界、性能、规范符合度四个维度独立评审代码。关闭某个开关后，该 Agent 不会参与本项目评审。
+      </Typography.Paragraph>
       {AGENTS_LIST.map((key) => (
-        <div key={key} style={{ marginBottom: 10 }}>
-          <Typography.Text strong>{AGENT_LABELS[key]}</Typography.Text>
-          <Switch
-            aria-label={`${AGENT_LABELS[key]} 开关`}
-            checked={enabled.includes(key)}
-            onChange={(v) =>
-              setEnabled((cur) =>
-                v ? [...cur, key] : cur.filter((x) => x !== key),
-              )
-            }
-            style={{ marginLeft: 10 }}
-            disabled={project.role === "member"}
-          />
+        <div
+          key={key}
+          style={{
+            marginBottom: 18,
+            paddingBottom: 14,
+            borderBottom: "1px solid var(--hairline)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Typography.Text strong>{AGENT_LABELS[key]}</Typography.Text>
+            <Switch
+              aria-label={`${AGENT_LABELS[key]} 开关`}
+              checked={enabled.includes(key)}
+              onChange={(v) =>
+                setEnabled((cur) =>
+                  v ? [...cur, key] : cur.filter((x) => x !== key),
+                )
+              }
+              disabled={project.role === "member"}
+            />
+          </div>
+          <Typography.Paragraph
+            type="secondary"
+            style={{ margin: "6px 0 10px", fontSize: 12.5 }}
+          >
+            {AGENT_DESCRIPTIONS[key]}
+          </Typography.Paragraph>
           <Input.TextArea
             aria-label={`${AGENT_LABELS[key]} 提示词`}
-            rows={2}
-            placeholder={`${AGENT_LABELS[key]} 默认提示词（留空用内置模板）`}
-            value={prompts[key] ?? ""}
+            rows={4}
+            placeholder="留空时使用系统内置提示词"
+            value={prompts[key] ?? project.effective_agent_prompts[key] ?? ""}
             onChange={(e) =>
               setPrompts((cur) => ({ ...cur, [key]: e.target.value }))
             }
@@ -87,6 +110,7 @@ export function GeneralForm({
       <Input.TextArea
         aria-label="仲裁提示词"
         rows={3}
+        style={{ marginTop: 8 }}
         value={arbitration}
         onChange={(e) => setArbitration(e.target.value)}
         disabled={project.role === "member"}

@@ -16,6 +16,37 @@ from code_review.review.contracts import (
 
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"
 
+AGENT_DESCRIPTIONS: dict[AgentRole, str] = {
+    AgentRole.SECURITY: "检查输入校验、注入风险、敏感信息泄露以及权限与鉴权问题。",
+    AgentRole.LOGIC_BOUNDARY: "检查空值、异常路径、循环边界、状态一致性与并发竞态。",
+    AgentRole.PERFORMANCE: "检查重复计算、N+1 查询、不必要 I/O、算法复杂度与资源泄漏。",
+    AgentRole.CONFORMANCE: "检查命名、日志、错误码、目录结构以及项目规范文档的符合度。",
+}
+
+
+class AgentCatalogEntry(BaseModel):
+    key: str
+    label: str
+    description: str
+    default_prompt: str
+
+
+def agent_catalog(prompts_dir: Path = DEFAULT_PROMPTS_DIR) -> tuple[AgentCatalogEntry, ...]:
+    return tuple(
+        AgentCatalogEntry(
+            key=role.value,
+            label={
+                AgentRole.SECURITY: "安全",
+                AgentRole.LOGIC_BOUNDARY: "逻辑与边界",
+                AgentRole.PERFORMANCE: "性能",
+                AgentRole.CONFORMANCE: "规范符合度",
+            }[role],
+            description=AGENT_DESCRIPTIONS[role],
+            default_prompt=(prompts_dir / f"{role.value}.md").read_text(encoding="utf-8"),
+        )
+        for role in AgentRole
+    )
+
 
 class AgentPrompt(BaseModel):
     model_config = ConfigDict(frozen=True)

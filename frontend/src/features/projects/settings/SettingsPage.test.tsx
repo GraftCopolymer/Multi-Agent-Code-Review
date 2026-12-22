@@ -44,6 +44,12 @@ const PROJECT = {
     arbitration_prompt: null,
     use_repository_context: true,
   },
+  effective_agent_prompts: {
+    security: "默认安全提示词",
+    logic_boundary: "默认逻辑与边界提示词",
+    performance: "默认性能提示词",
+    conformance: "默认规范符合度提示词",
+  },
 };
 
 function qc() {
