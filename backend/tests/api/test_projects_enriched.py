@@ -169,3 +169,39 @@ async def test_project_list_carries_card_fields(
         assert empty_card["rules_version"] is None
         assert empty_card["task_count"] == 0
         assert empty_card["last_verdict"] is None
+
+
+async def test_agent_prompt_catalog_and_effective_project_prompts(
+    sessionmaker: Any, settings: Settings
+) -> None:
+    app = create_app(settings, sessionmaker=sessionmaker, mail=FakeMail())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        owner = await _register(client, "prompts@example.com")
+        created = await client.post("/api/projects", json={"name": "提示词项目"}, headers=owner)
+        assert created.status_code == 200
+        effective = created.json()["effective_agent_prompts"]
+        assert set(effective) == {"security", "logic_boundary", "performance", "conformance"}
+        assert "输入校验" in effective["security"]
+
+        catalog = await client.get("/api/projects/agent-prompts", headers=owner)
+        assert catalog.status_code == 200
+        entries = catalog.json()
+        assert [entry["key"] for entry in entries] == [
+            "security",
+            "logic_boundary",
+            "performance",
+            "conformance",
+        ]
+        assert all(entry["description"] for entry in entries)
+        assert all(entry["default_prompt"] for entry in entries)
+
+        patched = await client.patch(
+            f"/api/projects/{created.json()['id']}/config",
+            json={"agent_prompts": {"security": "只检查登录鉴权"}},
+            headers=owner,
+        )
+        assert patched.status_code == 200
+        assert patched.json()["effective_agent_prompts"]["security"] == "只检查登录鉴权"
+        assert "空值" in patched.json()["effective_agent_prompts"]["logic_boundary"]

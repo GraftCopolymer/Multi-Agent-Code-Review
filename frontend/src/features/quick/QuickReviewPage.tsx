@@ -2,7 +2,7 @@ import { Button, Drawer, Empty, Input, Typography, Upload, theme } from "antd";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet, apiPost } from "../../api/client";
-import type { TaskOut } from "../../api/types";
+import type { AgentPromptInfo, TaskOut } from "../../api/types";
 import { TaskRow } from "../reviews/TaskRow";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { TaskListPagination } from "../reviews/TaskFeed";
@@ -132,6 +132,12 @@ function QuickReviewDrawer({
   const [files, setFiles] = useState<{ uid: string; name: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const { data: agents = [] } = useQuery({
+    queryKey: ["agent-prompt-catalog"],
+    queryFn: () => apiGet<AgentPromptInfo[]>("/api/projects/agent-prompts"),
+    enabled: open,
+    staleTime: 5 * 60 * 1000,
+  });
 
   async function submit() {
     if (submitting) return;
@@ -146,7 +152,12 @@ function QuickReviewDrawer({
       const payload: Record<string, unknown> = {};
       if (snippet.trim()) payload.snippet = snippet;
       if (uploadIds.length > 0) payload.upload_ids = uploadIds;
-      const overrides = Object.fromEntries(Object.entries(prompts).filter(([, value]) => value.trim()));
+      const defaults = new Map(agents.map((agent) => [agent.key, agent.default_prompt]));
+      const overrides = Object.fromEntries(
+        Object.entries(prompts).filter(
+          ([key, value]) => value.trim() && value !== defaults.get(key),
+        ),
+      );
       if (Object.keys(overrides).length) payload.prompt_overrides = overrides;
       const task = await apiPost<{ task_id: string }>("/api/quick-reviews", payload);
       onSubmitted(task.task_id);
@@ -208,11 +219,37 @@ function QuickReviewDrawer({
       >
         <Button>上传文件</Button>
       </Upload>
-      <details style={{ marginTop: 12 }}>
-        <summary>临时提示词（可选）</summary>
-        {Object.entries({ security: "安全", logic_boundary: "逻辑与边界", performance: "性能", conformance: "规范符合度" }).map(([agent, label]) => (
-          <Input.TextArea key={agent} aria-label={`${label} 临时提示词`} value={prompts[agent] ?? ""} onChange={(event) => setPrompts({ ...prompts, [agent]: event.target.value })} />
-        ))}
+      <details style={{ marginTop: 16 }}>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+          本次 Agent 提示词覆盖（可选）
+        </summary>
+        <Typography.Paragraph type="secondary" style={{ margin: "8px 0 14px" }}>
+          四个 Agent 会分别独立检查安全、逻辑与边界、性能、规范符合度；这里的提示词只覆盖本次快速评审。
+        </Typography.Paragraph>
+        <div style={{ display: "grid", gap: 18 }}>
+          {agents.map((agent) => (
+            <div key={agent.key}>
+              <Typography.Text strong>{agent.label} Agent</Typography.Text>
+              <Typography.Paragraph
+                type="secondary"
+                style={{ margin: "4px 0 8px", fontSize: 12.5 }}
+              >
+                {agent.description}
+              </Typography.Paragraph>
+              <Input.TextArea
+                aria-label={`${agent.label} 临时提示词`}
+                rows={4}
+                value={prompts[agent.key] ?? agent.default_prompt}
+                onChange={(event) =>
+                  setPrompts((current) => ({
+                    ...current,
+                    [agent.key]: event.target.value,
+                  }))
+                }
+              />
+            </div>
+          ))}
+        </div>
       </details>
       {error && (
         <Typography.Text type="danger" style={{ display: "block", marginTop: 10 }}>

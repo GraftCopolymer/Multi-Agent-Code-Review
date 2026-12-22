@@ -17,6 +17,8 @@ from code_review.projects.service import (
     ProjectNotFoundError,
     ProjectService,
 )
+from code_review.prompting.templates import agent_catalog
+from code_review.review.contracts import AgentRole
 
 
 class RepositoryOut(BaseModel):
@@ -42,6 +44,13 @@ class ProjectDetailOut(BaseModel):
     created_at: str
     config: ProjectConfig
     repository: RepositoryOut | None
+    effective_agent_prompts: dict[str, str]
+
+class AgentPromptOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    default_prompt: str
 
 class CreateProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=128)
@@ -93,6 +102,11 @@ class StatusResponse(BaseModel):
     status: str
 
 def _project_out(detail: ProjectDetail) -> ProjectDetailOut:
+    defaults = {item.key: item.default_prompt for item in agent_catalog()}
+    effective = {
+        role.value: detail.config.agent_prompts.get(role.value) or defaults[role.value]
+        for role in AgentRole
+    }
     return ProjectDetailOut(
         id=str(detail.id),
         name=detail.name,
@@ -106,6 +120,7 @@ def _project_out(detail: ProjectDetail) -> ProjectDetailOut:
         )
         if detail.repository is not None
         else None,
+        effective_agent_prompts=effective,
     )
 
 def build_projects_router(
@@ -114,6 +129,15 @@ def build_projects_router(
 ) -> APIRouter:
     user_dep = Annotated[User, Depends(current_user)]
     router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+    @router.get(
+        "/agent-prompts",
+        response_model=list[AgentPromptOut],
+        summary="读取评审 Agent 说明与系统默认提示词",
+    )
+    async def list_agent_prompts(user: user_dep) -> list[AgentPromptOut]:
+        del user
+        return [AgentPromptOut.model_validate(item.model_dump()) for item in agent_catalog()]
 
     @router.post(
 

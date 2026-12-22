@@ -180,11 +180,19 @@ export interface ProjectConfig {
   use_repository_context: boolean;
 }
 
+export interface AgentPromptInfo {
+  key: string;
+  label: string;
+  description: string;
+  default_prompt: string;
+}
+
 export interface ProjectDetail extends Pick<
   ProjectOut,
   "id" | "name" | "role" | "created_at" | "repository"
 > {
   config: ProjectConfig;
+  effective_agent_prompts: Record<string, string>;
 }
 
 export interface InviteOut {

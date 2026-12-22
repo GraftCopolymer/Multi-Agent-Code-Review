@@ -58,7 +58,16 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem("review.token", "tok");
   apiGet.mockReset();
-  apiGet.mockResolvedValue({ items: history, total: 1 });
+  apiGet.mockImplementation((path: string) =>
+    path === "/api/projects/agent-prompts"
+      ? Promise.resolve([
+          { key: "security", label: "安全", description: "安全检查", default_prompt: "默认安全提示词" },
+          { key: "logic_boundary", label: "逻辑与边界", description: "边界检查", default_prompt: "默认逻辑提示词" },
+          { key: "performance", label: "性能", description: "性能检查", default_prompt: "默认性能提示词" },
+          { key: "conformance", label: "规范符合度", description: "规范检查", default_prompt: "默认规范提示词" },
+        ])
+      : Promise.resolve({ items: history, total: 1 }),
+  );
   apiPost.mockReset();
 });
 
@@ -101,13 +110,56 @@ describe("QuickReviewPage", () => {
     expect(await screen.findByText("第 4 / 7 页 · 共 70 条")).toBeInTheDocument();
   });
 
+  it("prefills labeled agent prompt editors from the system catalog", async () => {
+    apiGet.mockImplementation((path: string) => {
+      if (path === "/api/projects/agent-prompts")
+        return Promise.resolve([
+          {
+            key: "security",
+            label: "安全",
+            description: "检查注入和权限问题。",
+            default_prompt: "系统默认安全提示词",
+          },
+          {
+            key: "logic_boundary",
+            label: "逻辑与边界",
+            description: "检查边界和异常路径。",
+            default_prompt: "系统默认逻辑提示词",
+          },
+          {
+            key: "performance",
+            label: "性能",
+            description: "检查重复计算和 I/O。",
+            default_prompt: "系统默认性能提示词",
+          },
+          {
+            key: "conformance",
+            label: "规范符合度",
+            description: "检查项目规范。",
+            default_prompt: "系统默认规范提示词",
+          },
+        ]);
+      return Promise.resolve({ items: history, total: 1 });
+    });
+    renderAt("/quick-reviews?new=1");
+    await screen.findByRole("textbox", { name: "安全 临时提示词" });
+    expect(screen.getByText("四个 Agent 会分别独立检查安全、逻辑与边界、性能、规范符合度；这里的提示词只覆盖本次快速评审。"))
+      .toBeInTheDocument();
+    expect(screen.getByText("检查注入和权限问题。")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "安全 临时提示词" })).toHaveValue(
+      "系统默认安全提示词",
+    );
+  });
+
   it("submits temporary agent prompts with a quick review", async () => {
     apiPost.mockResolvedValue({ task_id: "t-prompt" });
     const user = userEvent.setup();
     renderAt("/quick-reviews?new=1");
     await user.type(await screen.findByPlaceholderText(/粘贴代码片段/), "x = 1");
-    await user.click(screen.getByText("临时提示词（可选）"));
-    await user.type(screen.getByRole("textbox", { name: "安全 临时提示词" }), "检查注入");
+    await user.click(screen.getByText("本次 Agent 提示词覆盖（可选）"));
+    const prompt = screen.getByRole("textbox", { name: "安全 临时提示词" });
+    await user.clear(prompt);
+    await user.type(prompt, "检查注入");
     await user.click(screen.getByRole("button", { name: "提交评审" }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/quick-reviews", expect.objectContaining({
       prompt_overrides: { security: "检查注入" },

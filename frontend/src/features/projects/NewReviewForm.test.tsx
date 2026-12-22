@@ -6,9 +6,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "../../theme/ThemeProvider";
 import { NewReviewForm } from "./NewReviewForm";
 
-const { apiPost } = vi.hoisted(() => ({ apiPost: vi.fn() }));
+const { apiGet, apiPost } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 vi.mock("../../api/client", () => ({
-  apiGet: vi.fn(),
+  apiGet,
   apiPost,
   apiText: vi.fn(),
   setToken: vi.fn(),
@@ -38,10 +38,38 @@ function renderForm(initial = "/projects/p1/new") {
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem("review.token", "tok");
+  apiGet.mockReset();
+  apiGet.mockResolvedValue({
+    effective_agent_prompts: {
+      security: "项目自定义安全提示词",
+      logic_boundary: "系统逻辑默认提示词",
+      performance: "系统性能默认提示词",
+      conformance: "系统规范默认提示词",
+    },
+  });
   apiPost.mockReset();
 });
 
 describe("NewReviewForm", () => {
+  it("prefills project effective prompts and explains the four agents", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(
+      screen.getByRole("button", { name: "高级选项：本次策略覆盖（可选）" }),
+    );
+
+    expect(
+      await screen.findByText(
+        /四个 Agent 会分别从安全、逻辑与边界、性能、规范符合度四个维度独立评审代码/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("检查输入校验、注入风险、敏感信息泄露以及权限与鉴权问题。"))
+      .toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "安全 临时提示词" })).toHaveValue(
+      "项目自定义安全提示词",
+    );
+  });
+
   it("submits a snippet review with project config defaults", async () => {
     apiPost.mockResolvedValue({ task_id: "t1" });
     const user = userEvent.setup();

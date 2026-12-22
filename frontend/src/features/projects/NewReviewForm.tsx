@@ -2,7 +2,8 @@ import { Alert, Button, Collapse, Input, Radio, Select, Space, Switch, Typograph
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { UploadFile } from "antd";
-import { apiPost } from "../../api/client";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet, apiPost } from "../../api/client";
 
 type Source = "pull_request" | "files" | "snippet";
 
@@ -18,6 +19,13 @@ const AGENTS: AgentToggle[] = [
   { key: "conformance", label: "规范符合度" },
 ];
 
+const AGENT_DESCRIPTIONS: Record<string, string> = {
+  security: "检查输入校验、注入风险、敏感信息泄露以及权限与鉴权问题。",
+  logic_boundary: "检查空值、异常路径、循环边界、状态一致性与并发竞态。",
+  performance: "检查重复计算、N+1 查询、不必要 I/O、算法复杂度与资源泄漏。",
+  conformance: "检查命名、日志、错误码、目录结构以及项目规范文档的符合度。",
+};
+
 /** 项目内发起评审：来源三选一 + 临时策略覆盖（Agent 开关 / 提示词 / 上下文等级）。 */
 export function NewReviewForm({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
@@ -32,6 +40,11 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const { data: project } = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => apiGet<{ effective_agent_prompts: Record<string, string> }>(`/api/projects/${projectId}`),
+    staleTime: 30_000,
+  });
 
   async function submit() {
     const sources = [snippet.trim(), pullRequest.trim(), uploadIds.length > 0];
@@ -54,7 +67,13 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
         payload.context_level = contextLevel;
       }
       payload.enabled_agents = enabledAgents;
-      payload.prompt_overrides = promptOverrides;
+      const overrides = Object.fromEntries(
+        Object.entries(promptOverrides).filter(
+          ([key, value]) =>
+            value.trim() && value !== project?.effective_agent_prompts[key],
+        ),
+      );
+      payload.prompt_overrides = overrides;
       const task = await apiPost<{ task_id: string }>(
         `/api/projects/${projectId}/reviews`,
         payload,
@@ -151,12 +170,21 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
             key: "strategy",
             label: "高级选项：本次策略覆盖（可选）",
             children: (
-              <div style={{ display: "grid", gap: 12 }}>
+              <div style={{ display: "grid", gap: 16 }}>
+                <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+                  四个 Agent 会分别从安全、逻辑与边界、性能、规范符合度四个维度独立评审代码。关闭某个开关后，该 Agent 不会参与本次评审。
+                </Typography.Paragraph>
                 {AGENTS.map((agent) => {
                   const on = enabledAgents.includes(agent.key);
                   return (
-                    <div key={agent.key}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div
+                      key={agent.key}
+                      style={{
+                        paddingBottom: 14,
+                        borderBottom: "1px solid var(--hairline)",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                         <Switch
                           checked={on}
                           aria-label={`${agent.label} 开关`}
@@ -168,15 +196,24 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
                             )
                           }
                         />
-                        <span>{agent.label}</span>
+                        <Typography.Text strong>{agent.label} Agent</Typography.Text>
                       </div>
+                      <Typography.Paragraph
+                        type="secondary"
+                        style={{ margin: "6px 0 10px", fontSize: 12.5 }}
+                      >
+                        {AGENT_DESCRIPTIONS[agent.key]}
+                      </Typography.Paragraph>
                       {on && (
                         <Input.TextArea
                           aria-label={`${agent.label} 临时提示词`}
-                          placeholder={`${agent.label} 临时提示词（留空用默认）`}
-                          rows={2}
-                          style={{ marginTop: 6 }}
-                          value={promptOverrides[agent.key] ?? ""}
+                          placeholder="留空时使用项目配置提示词"
+                          rows={4}
+                          value={
+                            promptOverrides[agent.key] ??
+                            project?.effective_agent_prompts[agent.key] ??
+                            ""
+                          }
                           onChange={(event) =>
                             setPromptOverrides((current) => ({
                               ...current,
