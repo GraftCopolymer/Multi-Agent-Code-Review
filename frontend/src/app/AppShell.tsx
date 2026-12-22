@@ -13,7 +13,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Avatar, Button, Dropdown, Layout, Menu, Space, theme as antdTheme } from "antd";
 import { useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { apiGet, apiPost, setToken } from "../api/client";
 import { taskDisplayTitle } from "../features/reviews/taskDisplay";
 import { useSession } from "./auth";
@@ -97,10 +97,17 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         return reviewTask ? taskDisplayTitle(reviewTask) : "评审报告";
       return CRUMB_LABELS[segment] ?? decodeURIComponent(segment);
     });
-  const crumbs =
+  const parts = location.pathname.split("/").filter(Boolean);
+  const crumbs: { label: string; to?: string }[] =
     location.pathname === "/home" || location.pathname === "/"
-      ? ["主页"]
-      : ["主页", ...segments];
+      ? [{ label: "主页" }]
+      : [
+          { label: "主页", to: "/home" },
+          ...segments.map((label, index) => ({
+            label,
+            to: index === segments.length - 1 ? undefined : `/${parts.slice(0, index + 1).join("/")}`,
+          })),
+        ];
 
   return (
     <Layout style={{ minHeight: "100vh", background: antdToken.colorBgLayout }}>
@@ -113,7 +120,10 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         collapsedWidth={48}
         breakpoint="lg"
         onBreakpoint={(broken) => setCollapsed(broken)}
-        style={{ borderRight: `1px solid ${antdToken.colorBorderSecondary}` }}
+        style={{
+          borderRight: `1px solid ${antdToken.colorBorderSecondary}`,
+          background: "var(--sidebar, #ffffff)",
+        }}
       >
         <div
           style={{
@@ -186,22 +196,37 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
               whiteSpace: "nowrap",
             }}
           >
-          {crumbs.map((crumb, index) => (
-            <span
-              key={`${crumb}-${index}`}
-              style={{
-                color: index === crumbs.length - 1 ? antdToken.colorText : antdToken.colorTextSecondary,
-                fontWeight: index === crumbs.length - 1 ? 600 : 400,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {index > 0 && (
-                <span style={{ margin: "0 6px", color: antdToken.colorTextSecondary }}>/</span>
-              )}
-              {crumb}
-            </span>
-          ))}
+          {crumbs.map((crumb, index) => {
+            const isLast = index === crumbs.length - 1;
+            const crumbStyle: React.CSSProperties = {
+              color: isLast ? antdToken.colorText : antdToken.colorTextSecondary,
+              fontWeight: isLast ? 600 : 400,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              textDecoration: "none",
+              transition: "color var(--motion-fast, 150ms) ease",
+            };
+            return (
+              <span
+                key={`${crumb.label}-${index}`}
+                style={{
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {index > 0 && (
+                  <span style={{ margin: "0 6px", color: antdToken.colorTextSecondary }}>/</span>
+                )}
+                {crumb.to && !isLast ? (
+                  <Link to={crumb.to} style={crumbStyle}>
+                    {crumb.label}
+                  </Link>
+                ) : (
+                  <span style={crumbStyle}>{crumb.label}</span>
+                )}
+              </span>
+            );
+          })}
           </div>
           <span style={{ marginLeft: "auto" }} />
           <Space>

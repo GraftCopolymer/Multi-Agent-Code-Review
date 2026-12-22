@@ -3,7 +3,7 @@ import { taskDisplayTitle } from "./taskDisplay";
 import { Link } from "react-router-dom";
 import type { CSSProperties } from "react";
 import type { TaskViewItem } from "../../api/types";
-import { verdictStyles } from "../../theme/tokens";
+import { accentStyles, verdictStyles } from "../../theme/tokens";
 import { useTheme } from "../../theme/context";
 
 type Verdict = "green" | "yellow" | "red";
@@ -28,14 +28,15 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
   const hasReport = item.state === "completed" || item.state === "partial";
 
   const stamp = stampLabel(item);
+  const accent = accentStyles[resolved];
   const stampColor: Record<string, CSSProperties> = {
     GREEN: verdictColor("green", resolved),
     YELLOW: verdictColor("yellow", resolved),
     RED: verdictColor("red", resolved),
     进行中: {
-      color: resolved === "dark" ? "#7C93F0" : "#2C4FC4",
-      background: resolved === "dark" ? "#232C44" : "#EEF1FB",
-      border: resolved === "dark" ? "#34406B" : "#C4D0F2",
+      color: accent.color,
+      background: accent.background,
+      border: `1px solid ${accent.border}`,
     },
     已失败: verdictColor("red", resolved),
     已取消: { color: antdToken.colorTextSecondary, background: "transparent", border: antdToken.colorBorder },
@@ -62,7 +63,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
             width: 74,
             textAlign: "center",
             padding: "4px 0",
-            borderRadius: 5,
+            borderRadius: 6,
             fontWeight: 650,
             fontSize: 12.5,
             letterSpacing: 1,
@@ -98,7 +99,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
               style={{
                 height: "100%",
                 width: `${Math.round((item.progress.done / item.progress.total) * 100)}%`,
-                background: resolved === "dark" ? "#7C93F0" : "#2C4FC4",
+                background: accent.color,
               }}
             />
           </div>
@@ -111,7 +112,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
       )}
       <Link
         to={hasReport ? `/reviews/${item.task_id}` : `/reviews/${item.task_id}/execution`}
-        style={{ color: resolved === "dark" ? "#7C93F0" : "#2C4FC4", fontSize: 12.5, whiteSpace: "nowrap" }}
+        style={{ color: accent.color, fontSize: 12.5, whiteSpace: "nowrap" }}
       >
         {hasReport ? "查看报告" : "查看进度"}
       </Link>

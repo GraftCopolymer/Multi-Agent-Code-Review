@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Typography } from "antd";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { apiGet } from "../../api/client";
+import { monoFontStack } from "../../theme/tokens";
 import type { FileSnapshotMeta, FileSnapshotOut } from "../../api/types";
 import { useTheme } from "../../theme/context";
 
@@ -192,8 +193,7 @@ export function CodePanel({
                   lineNumbers: "on",
                   scrollBeyondLastLine: false,
                   wordWrap: "on",
-                  fontFamily:
-                    '"JetBrains Mono", "SF Mono", Consolas, monospace',
+                  fontFamily: monoFontStack,
                   glyphMargin: false,
                 }}
               />

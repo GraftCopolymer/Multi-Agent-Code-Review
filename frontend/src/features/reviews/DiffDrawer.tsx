@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Drawer, Typography } from "antd";
 import { apiText } from "../../api/client";
+import { monoFontStack } from "../../theme/tokens";
 import { useTheme } from "../../theme/context";
 
 const Editor = lazy(async () => {
@@ -73,7 +74,7 @@ export function DiffDrawer({
               minimap: { enabled: false },
               lineNumbers: "on",
               scrollBeyondLastLine: false,
-              fontFamily: '"JetBrains Mono", "SF Mono", Consolas, monospace',
+              fontFamily: monoFontStack,
             }}
           />
         </Suspense>

@@ -37,7 +37,7 @@ export function QuickReviewPage() {
     <div>
       <div
         style={{
-          border: "2px dashed #2C4FC4",
+          border: "2px dashed var(--cobalt, #2C4FC4)",
           borderRadius: 8,
           padding: "18px 16px",
           textAlign: "center",
