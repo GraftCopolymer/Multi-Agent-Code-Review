@@ -22,6 +22,7 @@ export function VerdictSeal({
         borderColor: colors.border,
         background: colors.background,
         color: colors.color,
+        fontFamily: "var(--font-heading)",
       }}
     >
       <div className="review-verdict-word">{verdict.toUpperCase()}</div>

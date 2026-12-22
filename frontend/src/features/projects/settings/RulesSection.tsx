@@ -91,7 +91,7 @@ export function RulesSection({
   const docs = data?.documents ?? [];
 
   return (
-    <div style={{ maxWidth: 560 }}>
+    <div style={{ maxWidth: "clamp(560px, 100%, 640px)" }}>
       {isPending && (
         <div role="status" aria-label="正在加载团队规范">
           <Skeleton active title={{ width: "28%" }} paragraph={{ rows: 3, width: ["70%", "58%", "46%"] }} />
@@ -118,10 +118,8 @@ export function RulesSection({
         </Modal>
       )}
       {!readOnly && (
-        <Card size="small" style={{ marginBottom: 12 }}>
-          <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
-            上传规范（Markdown / 粘贴文本）
-          </Typography.Text>
+        <section className="section" style={{ marginBottom: 14 }}>
+          <span className="section-title">上传规范（Markdown / 粘贴文本）</span>
           <Upload
             accept=".md,.markdown,text/markdown"
             disabled={upload.isPending}
@@ -145,62 +143,64 @@ export function RulesSection({
             placeholder="或直接粘贴 Markdown 文本…"
             value={pasteText}
             onChange={(event) => setPasteText(event.target.value)}
-            style={{ marginTop: 8 }}
           />
-          <Button
-            size="small"
-            style={{ marginTop: 6 }}
-            loading={upload.isPending}
-            disabled={!pasteText.trim()}
-            onClick={() => upload.mutate({ text: pasteText })}
-          >
-            保存粘贴文本
-          </Button>
-        </Card>
+          <div>
+            <Button
+              size="small"
+              loading={upload.isPending}
+              disabled={!pasteText.trim()}
+              onClick={() => upload.mutate({ text: pasteText })}
+            >
+              保存粘贴文本
+            </Button>
+          </div>
+        </section>
       )}
       {docs.length === 0 ? (
         <Typography.Text type="secondary">尚未上传团队规范</Typography.Text>
       ) : (
-        docs.map((doc) => (
-          <Card key={doc.id} size="small" style={{ marginBottom: 8 }}>
-            <Typography.Text strong>
-              {doc.name}（v{doc.version}）
-            </Typography.Text>
-            <Typography.Text style={{ marginLeft: 8 }}>
-              {new Date(doc.created_at).toLocaleDateString("zh-CN")}
-            </Typography.Text>
-            {(data?.active_version ?? 0) === doc.version ? (
-              <Typography.Text type="success" style={{ marginLeft: 10 }}>
-                生效中
+        <div className="section">
+          {docs.map((doc) => (
+            <Card key={doc.id} size="small">
+              <Typography.Text strong>
+                {doc.name}（v{doc.version}）
               </Typography.Text>
-            ) : (
-              !readOnly && (
+              <Typography.Text style={{ marginLeft: 8 }}>
+                {new Date(doc.created_at).toLocaleDateString("zh-CN")}
+              </Typography.Text>
+              {(data?.active_version ?? 0) === doc.version ? (
+                <Typography.Text type="success" style={{ marginLeft: 10 }}>
+                  生效中
+                </Typography.Text>
+              ) : (
+                !readOnly && (
+                  <Button
+                    size="small"
+                    style={{ marginLeft: 10 }}
+                    disabled={busy}
+                    onClick={() => void activate(doc.version)}
+                  >
+                    切换为生效
+                  </Button>
+                )
+              )}
+              {!readOnly && (
                 <Button
                   size="small"
-                  style={{ marginLeft: 10 }}
-                  disabled={busy}
-                  onClick={() => void activate(doc.version)}
+                  danger
+                  style={{ marginLeft: 8 }}
+                  onClick={() => {
+                    const next = new URLSearchParams(params);
+                    next.set("delete", doc.id);
+                    setParams(next);
+                  }}
                 >
-                  切换为生效
+                  删除
                 </Button>
-              )
-            )}
-            {!readOnly && (
-              <Button
-                size="small"
-                danger
-                style={{ marginLeft: 8 }}
-                onClick={() => {
-                  const next = new URLSearchParams(params);
-                  next.set("delete", doc.id);
-                  setParams(next);
-                }}
-              >
-                删除
-              </Button>
-            )}
-          </Card>
-        ))
+              )}
+            </Card>
+          ))}
+        </div>
       )}
     </div>
   );

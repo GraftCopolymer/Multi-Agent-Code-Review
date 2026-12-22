@@ -35,20 +35,20 @@ export function ProjectPage() {
   const base = `/projects/${project.id}`;
 
   return (
-    <div className="project-page page-stack">
-      <div className="page-surface project-navigation">
+    <div className="project-page page">
+      <nav className="panel panel--pad project-navigation">
         <Tabs
-        activeKey={activeKey}
-        onChange={(key) =>
-          navigate(key === "settings" ? `${base}/settings/general` : `${base}/${key}`)
-        }
-        items={[
-          { key: "tasks", label: "任务历史" },
-          { key: "new", label: "发起评审" },
-          { key: "settings", label: "设置" },
-        ]}
+          activeKey={activeKey}
+          onChange={(key) =>
+            navigate(key === "settings" ? `${base}/settings/general` : `${base}/${key}`)
+          }
+          items={[
+            { key: "tasks", label: "任务历史" },
+            { key: "new", label: "发起评审" },
+            { key: "settings", label: "设置" },
+          ]}
         />
-      </div>
+      </nav>
       <Outlet />
     </div>
   );

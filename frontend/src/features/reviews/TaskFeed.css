@@ -1,14 +1,221 @@
-/* 账目行（ledger）交互态：悬停提示可点击区域，颜色极淡不抢判定色（设计文档 §6） */
+/* ============================================================
+   任务账目流（TaskFeed / TaskRow / FilterPills / Pagination）
+   原则：1px 分隔线、hover 极淡底色、tabular-nums、判定印章走 verdictStyles
+   ============================================================ */
+
 .task-feed {
+  display: grid;
   min-width: 0;
 }
+
 .task-feed-surface,
 .task-feed-skeleton {
   overflow: hidden;
 }
+
+/* ---------- 账目行（ledger） ---------- */
+
 .task-row {
-  transition: background-color var(--motion-fast, 150ms) ease;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  transition: background-color var(--motion-fast) ease;
 }
+
+.task-row:last-child {
+  border-bottom: 0;
+}
+
+/* 悬停提示可点击区域，颜色极淡不抢判定色（设计文档 §6） */
 .task-row:hover {
   background: var(--hover-tint);
+}
+
+/* ---------- 判定印章（74px，颜色来自 verdictStyles 内联 token） ---------- */
+
+.task-stamp {
+  flex: none;
+  width: 74px;
+  padding: 4px 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  text-align: center;
+  font-family: var(--font-heading);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-stamp--cancelled {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--ink-2);
+}
+
+/* ---------- 标题与次级信息 ---------- */
+
+.task-row-main {
+  flex: 1;
+  min-width: 160px;
+}
+
+.task-row-title {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.task-row-title a {
+  color: var(--ink);
+  text-decoration: none;
+  transition: color var(--motion-fast) ease;
+}
+
+.task-row-title a:hover {
+  color: var(--brand);
+}
+
+.task-row-meta {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 进度（4px 品牌绿） ---------- */
+
+.task-row-progress {
+  flex: none;
+  width: 130px;
+}
+
+.task-row-progress-label {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.task-row-progress-track {
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.task-row-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand);
+  transition: width var(--motion-base) ease;
+}
+
+/* ---------- 结论说明与链接 ---------- */
+
+.task-row-verdict-copy {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.task-row-link {
+  flex: none;
+  color: var(--brand);
+  font-size: 12.5px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--motion-fast) ease;
+}
+
+.task-row-link:hover {
+  color: var(--brand-hover);
+  text-decoration: underline;
+}
+
+/* ---------- 筛选 pills / 搜索 ---------- */
+
+.feed-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.feed-filter-label {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.feed-filter-pill.ant-btn {
+  border-radius: 999px;
+}
+
+.feed-search {
+  width: 240px;
+  margin-left: auto;
+}
+
+/* ---------- 分页 ---------- */
+
+.feed-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px;
+}
+
+.feed-pagination-status {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 骨架 / 空态 / 错误重试 ---------- */
+
+.task-feed-skeleton {
+  padding: 2px 16px;
+}
+
+.task-feed-skeleton-row {
+  padding: 14px 0;
+}
+
+.task-feed-skeleton-row + .task-feed-skeleton-row {
+  border-top: 1px solid var(--border);
+}
+
+.task-feed-error {
+  margin: 24px 0;
+}
+
+.task-feed-empty {
+  padding: 24px 0;
+}
+
+.task-feed-empty-hint {
+  color: var(--ink-2);
+}
+
+@media (max-width: 560px) {
+  .task-row {
+    padding: 12px;
+  }
+
+  .task-row-progress {
+    width: 100%;
+  }
+
+  .task-row-progress-label {
+    text-align: left;
+  }
+
+  .feed-search {
+    width: 100%;
+    margin-left: 0;
+  }
 }

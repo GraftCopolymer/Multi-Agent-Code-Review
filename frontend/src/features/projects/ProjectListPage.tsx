@@ -2,6 +2,7 @@ import { App, Button, Card, Empty, Input, Modal, Skeleton, Space, Typography, th
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import { apiGet, apiPost } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
 import { verdictStyles } from "../../theme/tokens";
@@ -10,6 +11,9 @@ import { useTheme } from "../../theme/context";
 /** 项目菜单：列表（我加入的 / 我管理的筛选 + 关键字搜索）与创建对话框。 */
 export function ProjectListPage() {
   const { token } = theme.useToken();
+  /** 入场交错动效索引（配合 index.css 的 .stagger 契约） */
+  const stagger = (index: number): CSSProperties =>
+    ({ ["--stagger-i" as never]: index }) as CSSProperties;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const scope = params.get("scope") ?? "joined";
@@ -51,12 +55,14 @@ export function ProjectListPage() {
   }
 
   return (
-    <div className="project-list-page">
-      <header className="project-list-heading">
-        <h1 className="page-heading">项目</h1>
-        <p className="page-description">管理已加入的项目和评审范围。</p>
+    <div className="page">
+      <header className="page-head stagger" style={stagger(0)}>
+        <div>
+          <h1 className="page-title">项目</h1>
+          <p className="page-sub">管理已加入的项目和评审范围。</p>
+        </div>
       </header>
-      <Space wrap className="page-toolbar" style={{ marginBottom: 14 }}>
+      <div className="page-toolbar stagger" style={stagger(1)}>
         <Button
           type={scope === "joined" ? "primary" : "text"}
           style={{ borderRadius: 999 }}
@@ -75,17 +81,17 @@ export function ProjectListPage() {
           placeholder="搜索项目名…"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          style={{ width: 220 }}
+          style={{ minWidth: 200, flex: "1 1 220px", maxWidth: 340 }}
         />
         <Button type="primary" onClick={() => patch({ create: "1" })}>
           + 创建项目
         </Button>
-      </Space>
+      </div>
 
       {isLoading ? (
-        <Space direction="vertical" style={{ width: "100%" }} size={10} role="status" aria-label="正在加载项目">
+        <Space orientation="vertical" style={{ width: "100%" }} size={10} role="status" aria-label="正在加载项目">
           {Array.from({ length: 3 }, (_, index) => (
-            <Card key={index} className="page-surface">
+            <Card key={index} className="panel panel--pad" styles={{ body: { padding: 0 } }}>
               <Skeleton active title={{ width: "30%" }} paragraph={{ rows: 2, width: ["55%", "40%"] }} />
             </Card>
           ))}
@@ -101,12 +107,19 @@ export function ProjectListPage() {
           style={{ padding: "24px 0" }}
         />
       ) : (
-        <Space direction="vertical" style={{ width: "100%" }} size={10}>
-          {visible.map((project) => (
+        <div className="panel-grid">
+          {visible.map((project, index) => (
             <Card
               key={project.id}
               hoverable
-              className="page-surface project-list-card"
+              className="panel panel--pad project-list-card stagger"
+              style={{
+                ...stagger(index),
+                borderRadius: "var(--radius-panel)",
+                transition:
+                  "box-shadow var(--motion-base) ease, border-color var(--motion-base) ease, transform var(--motion-base) ease",
+              }}
+              styles={{ body: { padding: 0 } }}
               onClick={() => navigate(`/projects/${project.id}`)}
             >
               <Typography.Text strong style={{ fontSize: 14 }}>
@@ -132,7 +145,7 @@ export function ProjectListPage() {
               </div>
             </Card>
           ))}
-        </Space>
+        </div>
       )}
 
       <CreateProjectDialog

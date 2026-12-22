@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Modal, Popconfirm, Select, Skeleton, Typography } from "antd";
+import { Alert, Button, Input, Modal, Popconfirm, Select, Skeleton, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -135,7 +135,7 @@ export function MembersSection({
   }
 
   return (
-    <div style={{ maxWidth: 560 }}>
+    <div style={{ maxWidth: "clamp(560px, 100%, 640px)" }}>
       {(members.isPending || invites.isPending) && (
         <div role="status" aria-label="正在加载成员信息">
           <Skeleton active title={{ width: "25%" }} paragraph={{ rows: 4, width: ["70%", "55%", "62%", "48%"] }} />
@@ -147,7 +147,8 @@ export function MembersSection({
           title={error || members.error?.message || invites.error?.message}
         />
       )}
-      <Card title="成员" size="small" style={{ marginBottom: 12 }}>
+      <section className="section" style={{ marginTop: 14 }}>
+        <span className="section-title">成员管理</span>
         {(members.data ?? []).map((member) => (
           <div
             key={member.user_id}
@@ -155,7 +156,7 @@ export function MembersSection({
               display: "flex",
               gap: 8,
               alignItems: "center",
-              marginBottom: 8,
+              flexWrap: "wrap",
             }}
           >
             <Typography.Text strong>{member.username}</Typography.Text>
@@ -195,39 +196,42 @@ export function MembersSection({
             )}
           </div>
         ))}
-      </Card>
+      </section>
 
       {canInviteMembers && (
-        <Card title="邀请链接" size="small">
-          <Select
-            aria-label="邀请角色"
-            value={inviteRole}
-            onChange={(value: "admin" | "member") => setInviteRole(value)}
-            options={[
-              { value: "member", label: "Member" },
-              { value: "admin", label: "Admin" },
-            ]}
-          />
-          <Input
-            aria-label="邀请有效天数"
-            type="number"
-            min={1}
-            max={30}
-            value={inviteTtl}
-            onChange={(event) =>
-              setInviteTtl(
-                Math.min(30, Math.max(1, Number(event.target.value) || 1)),
-              )
-            }
-            style={{ width: 120, marginLeft: 8 }}
-          />
-          <Button
-            loading={busy}
-            style={{ marginLeft: 8 }}
-            onClick={() => void createInvite()}
-          >
-            生成邀请链接
-          </Button>
+        <section className="section">
+          <span className="section-title">邀请链接</span>
+          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap" }}>
+            <Select
+              aria-label="邀请角色"
+              value={inviteRole}
+              onChange={(value: "admin" | "member") => setInviteRole(value)}
+              options={[
+                { value: "member", label: "Member" },
+                { value: "admin", label: "Admin" },
+              ]}
+            />
+            <Input
+              aria-label="邀请有效天数"
+              type="number"
+              min={1}
+              max={30}
+              value={inviteTtl}
+              onChange={(event) =>
+                setInviteTtl(
+                  Math.min(30, Math.max(1, Number(event.target.value) || 1)),
+                )
+              }
+              style={{ width: 120, marginLeft: 8 }}
+            />
+            <Button
+              loading={busy}
+              style={{ marginLeft: 8 }}
+              onClick={() => void createInvite()}
+            >
+              生成邀请链接
+            </Button>
+          </div>
 
           {inviteOpen && (
             <Modal
@@ -247,11 +251,12 @@ export function MembersSection({
               )}
             </Modal>
           )}
-        </Card>
+        </section>
       )}
-      <Card title="邀请历史" size="small">
+      <section className="section">
+        <span className="section-title">邀请历史</span>
         {(invites.data ?? []).map((invite) => (
-          <div key={invite.id} style={{ marginTop: 8 }}>
+          <div key={invite.id}>
             <Typography.Text>
               {invite.role} ·{" "}
               {invite.status === "pending"
@@ -277,7 +282,7 @@ export function MembersSection({
             )}
           </div>
         ))}
-      </Card>
+      </section>
       {readOnly && (
         <Typography.Text type="secondary">成员角色只读</Typography.Text>
       )}

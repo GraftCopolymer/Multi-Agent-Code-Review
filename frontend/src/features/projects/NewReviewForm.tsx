@@ -1,5 +1,6 @@
 import { Alert, Button, Collapse, Input, Radio, Select, Space, Switch, Typography, Upload } from "antd";
 import { useState } from "react";
+import type { CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import type { UploadFile } from "antd";
 import { useQuery } from "@tanstack/react-query";
@@ -25,6 +26,11 @@ const AGENT_DESCRIPTIONS: Record<string, string> = {
   performance: "检查重复计算、N+1 查询、不必要 I/O、算法复杂度与资源泄漏。",
   conformance: "检查命名、日志、错误码、目录结构以及项目规范文档的符合度。",
 };
+
+/** 入场交错动效索引（配合 index.css 的 .stagger 契约） */
+function stagger(index: number): CSSProperties {
+  return { ["--stagger-i" as never]: index } as CSSProperties;
+}
 
 /** 项目内发起评审：来源三选一 + 临时策略覆盖（Agent 开关 / 提示词 / 上下文等级）。 */
 export function NewReviewForm({ projectId }: { projectId: string }) {
@@ -114,142 +120,149 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div style={{ maxWidth: 640 }}>
-      <Typography.Paragraph strong>代码来源（三选一）</Typography.Paragraph>
-      <Radio.Group
-        value={source}
-        onChange={(event) => {
-          const next = event.target.value as Source;
-          setSource(next);
-          if (next !== "pull_request" && contextLevel === "repository") setContextLevel(null);
-        }}
-        options={[
-          { value: "pull_request", label: "GitHub PR" },
-          { value: "files", label: "上传文件" },
-          { value: "snippet", label: "粘贴片段" },
-        ]}
-      />
-      <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
-        {source === "pull_request" && (
-          <Input placeholder="https://github.com/owner/repo/pull/7" value={pullRequest} onChange={(event) => setPullRequest(event.target.value)} />
-        )}
-        {source === "snippet" && (
-          <Input.TextArea
-            placeholder="粘贴代码片段…"
-            value={snippet}
-            onChange={(event) => setSnippet(event.target.value)}
-            rows={8}
-          />
-        )}
-        {source === "files" && (
-          <Upload
-            multiple
-            customRequest={(options) => {
-              void upload({
-                file: options.file,
-                onSuccess: (result: unknown) => options.onSuccess?.(result),
-                onError: options.onError,
-              });
-            }}
-            fileList={files}
-            onRemove={(file) => {
-              setFiles((current) => current.filter((item) => item.uid !== file.uid));
-              setUploadIds((current) => current.filter((id) => id !== file.uid));
-            }}
-          >
-            <Button aria-label="选择文件">选择文件</Button>
-          </Upload>
-        )}
-      </Space>
-
-      <Collapse
-        ghost
-        style={{ marginTop: 20 }}
-        items={[
-          {
-            key: "strategy",
-            label: "高级选项：本次策略覆盖（可选）",
-            children: (
-              <div style={{ display: "grid", gap: 16 }}>
-                <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-                  四个 Agent 会分别从安全、逻辑与边界、性能、规范符合度四个维度独立评审代码。关闭某个开关后，该 Agent 不会参与本次评审。
-                </Typography.Paragraph>
-                {AGENTS.map((agent) => {
-                  const on = enabledAgents.includes(agent.key);
-                  return (
-                    <div
-                      key={agent.key}
-                      style={{
-                        paddingBottom: 14,
-                        borderBottom: "1px solid var(--hairline)",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <Switch
-                          checked={on}
-                          aria-label={`${agent.label} 开关`}
-                          onChange={(checked) =>
-                            setEnabledAgents((current) =>
-                              checked
-                                ? [...current, agent.key]
-                                : current.filter((key) => key !== agent.key),
-                            )
-                          }
-                        />
-                        <Typography.Text strong>{agent.label} Agent</Typography.Text>
-                      </div>
-                      <Typography.Paragraph
-                        type="secondary"
-                        style={{ margin: "6px 0 10px", fontSize: 12.5 }}
-                      >
-                        {AGENT_DESCRIPTIONS[agent.key]}
-                      </Typography.Paragraph>
-                      {on && (
-                        <Input.TextArea
-                          aria-label={`${agent.label} 临时提示词`}
-                          placeholder="留空时使用项目配置提示词"
-                          rows={4}
-                          value={
-                            promptOverrides[agent.key] ??
-                            project?.effective_agent_prompts[agent.key] ??
-                            ""
-                          }
-                          onChange={(event) =>
-                            setPromptOverrides((current) => ({
-                              ...current,
-                              [agent.key]: event.target.value,
-                            }))
-                          }
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ),
-          },
-        ]}
-      />
-      <Typography.Paragraph style={{ marginTop: 16 }}>
-        上下文等级：
-        <Select
-          style={{ width: 260, marginLeft: 8 }}
-          placeholder="按项目配置"
-          allowClear
-          value={contextLevel}
-          onChange={(value) => setContextLevel(value)}
+    <div className="new-review-form" style={{ maxWidth: 720 }}>
+      <section className="section stagger" style={stagger(0)}>
+        <h3 className="section-title">代码来源（三选一）</h3>
+        <Radio.Group
+          value={source}
+          onChange={(event) => {
+            const next = event.target.value as Source;
+            setSource(next);
+            if (next !== "pull_request" && contextLevel === "repository") setContextLevel(null);
+          }}
           options={[
-            { value: "diff", label: "仅 diff" },
-            { value: "files", label: "变更文件全文" },
-            { value: "repository", label: "完整代码库上下文（repository）", disabled: source !== "pull_request" },
+            { value: "pull_request", label: "GitHub PR" },
+            { value: "files", label: "上传文件" },
+            { value: "snippet", label: "粘贴片段" },
           ]}
         />
-        {source !== "pull_request" && contextLevel === "repository" && (
-          <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-            仅 PR 评审支持完整代码库上下文
-          </Typography.Text>
-        )}
-      </Typography.Paragraph>
+        <Space orientation="vertical" style={{ width: "100%" }} size={10}>
+          {source === "pull_request" && (
+            <Input placeholder="https://github.com/owner/repo/pull/7" value={pullRequest} onChange={(event) => setPullRequest(event.target.value)} />
+          )}
+          {source === "snippet" && (
+            <Input.TextArea
+              placeholder="粘贴代码片段…"
+              value={snippet}
+              onChange={(event) => setSnippet(event.target.value)}
+              rows={8}
+            />
+          )}
+          {source === "files" && (
+            <Upload
+              multiple
+              customRequest={(options) => {
+                void upload({
+                  file: options.file,
+                  onSuccess: (result: unknown) => options.onSuccess?.(result),
+                  onError: options.onError,
+                });
+              }}
+              fileList={files}
+              onRemove={(file) => {
+                setFiles((current) => current.filter((item) => item.uid !== file.uid));
+                setUploadIds((current) => current.filter((id) => id !== file.uid));
+              }}
+            >
+              <Button aria-label="选择文件">选择文件</Button>
+            </Upload>
+          )}
+        </Space>
+      </section>
+
+      <section className="section stagger" style={stagger(1)}>
+        <h3 className="section-title">高级选项</h3>
+        <Collapse
+          ghost
+          items={[
+            {
+              key: "strategy",
+              label: "高级选项：本次策略覆盖（可选）",
+              children: (
+                <div style={{ display: "grid", gap: 16 }}>
+                  <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+                    四个 Agent 会分别从安全、逻辑与边界、性能、规范符合度四个维度独立评审代码。关闭某个开关后，该 Agent 不会参与本次评审。
+                  </Typography.Paragraph>
+                  {AGENTS.map((agent) => {
+                    const on = enabledAgents.includes(agent.key);
+                    return (
+                      <div
+                        key={agent.key}
+                        style={{
+                          paddingBottom: 14,
+                          borderBottom: "1px solid var(--border)",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <Switch
+                            checked={on}
+                            aria-label={`${agent.label} 开关`}
+                            onChange={(checked) =>
+                              setEnabledAgents((current) =>
+                                checked
+                                  ? [...current, agent.key]
+                                  : current.filter((key) => key !== agent.key),
+                              )
+                            }
+                          />
+                          <Typography.Text strong>{agent.label} Agent</Typography.Text>
+                        </div>
+                        <Typography.Paragraph
+                          type="secondary"
+                          style={{ margin: "6px 0 10px", fontSize: 12.5 }}
+                        >
+                          {AGENT_DESCRIPTIONS[agent.key]}
+                        </Typography.Paragraph>
+                        {on && (
+                          <Input.TextArea
+                            aria-label={`${agent.label} 临时提示词`}
+                            placeholder="留空时使用项目配置提示词"
+                            rows={4}
+                            value={
+                              promptOverrides[agent.key] ??
+                              project?.effective_agent_prompts[agent.key] ??
+                              ""
+                            }
+                            onChange={(event) =>
+                              setPromptOverrides((current) => ({
+                                ...current,
+                                [agent.key]: event.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ),
+            },
+          ]}
+        />
+      </section>
+
+      <section className="section stagger" style={stagger(2)}>
+        <h3 className="section-title">上下文等级</h3>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <Select
+            style={{ width: 260 }}
+            placeholder="按项目配置"
+            allowClear
+            value={contextLevel}
+            onChange={(value) => setContextLevel(value)}
+            options={[
+              { value: "diff", label: "仅 diff" },
+              { value: "files", label: "变更文件全文" },
+              { value: "repository", label: "完整代码库上下文（repository）", disabled: source !== "pull_request" },
+            ]}
+          />
+          {source !== "pull_request" && contextLevel === "repository" && (
+            <Typography.Text type="secondary">
+              仅 PR 评审支持完整代码库上下文
+            </Typography.Text>
+          )}
+        </div>
+      </section>
 
       {uploadError && (
         <Alert
@@ -262,7 +275,7 @@ export function NewReviewForm({ projectId }: { projectId: string }) {
       {error && (
         <Alert type="error" showIcon style={{ marginBottom: 8 }} title={error} />
       )}
-      <div style={{ marginTop: 12 }}>
+      <div style={{ marginTop: 18 }}>
         <Button type="primary" loading={submitting} onClick={() => void submit()}>
           开始评审
         </Button>

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Segmented, Skeleton, Space, Typography } from "antd";
+import { Alert, Segmented, Skeleton, Typography } from "antd";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiGet } from "../../../api/client";
 import type { ProjectDetail } from "../../../api/types";
@@ -42,8 +42,10 @@ function SettingsBody({ projectId }: { projectId: string }) {
 
   if (isPending) {
     return (
-      <div role="status" aria-label="正在加载项目设置">
-        <Skeleton active title={{ width: "25%" }} paragraph={{ rows: 5, width: ["68%", "55%", "62%", "48%", "40%"] }} />
+      <div className="page" role="status" aria-label="正在加载项目设置">
+        <div className="panel panel--pad">
+          <Skeleton active title={{ width: "25%" }} paragraph={{ rows: 5, width: ["68%", "55%", "62%", "48%", "40%"] }} />
+        </div>
       </div>
     );
   }
@@ -63,19 +65,19 @@ function SettingsBody({ projectId }: { projectId: string }) {
     SECTIONS.find((section) => location.pathname.endsWith(`/${section.key}`))?.key ?? "general";
 
   return (
-    <div className="settings-page page-stack">
-      <header className="page-header">
-        <h1 className="page-heading">设置</h1>
-        <p className="page-description">管理项目评审策略、仓库和协作权限。</p>
-      </header>
-      {project.role === "member" && (
-        <Typography.Paragraph>
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1 className="page-title">设置</h1>
+          <p className="page-sub">管理项目评审策略、仓库和协作权限。</p>
+        </div>
+        {project.role === "member" && (
           <Typography.Text type="secondary">
             只读访问——成员角色不可修改项目配置
           </Typography.Text>
-        </Typography.Paragraph>
-      )}
-      <Space style={{ marginBottom: 16 }} wrap>
+        )}
+      </header>
+      <div className="page-toolbar">
         <Segmented
           value={activeSection}
           onChange={(value) =>
@@ -86,14 +88,14 @@ function SettingsBody({ projectId }: { projectId: string }) {
             label: section.label,
           }))}
         />
-      </Space>
-      <div>
+      </div>
+      <section className="panel panel--pad">
         <SectionRouter
           key={project.id}
           projectId={project.id}
           project={project}
         />
-      </div>
+      </section>
     </div>
   );
 }
