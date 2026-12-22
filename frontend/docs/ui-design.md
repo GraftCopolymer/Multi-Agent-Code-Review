@@ -95,3 +95,18 @@
 - token 全部映射到 AntD 6 `theme.token` / `theme.components`（colorPrimary、colorBgLayout、colorBorder、borderRadius 等）；主题三态 = `theme.algorithm` 切换 + 本文件 token 覆盖，封装为单一 `ThemeProvider`。
 - CSS 变量沿用本文件命名（`--paper/--ink/--hairline/--cobalt/...`），供 AntD 之外的自绘部分（代码面板、证据轨道）使用。
 - 高保真样张：`.superpowers/brainstorm/78586-1797741927/content/{visual-style,visual-style-dark}.html`（本地留存，已 gitignore）。
+
+## 9. 落地补记（2026-12-22 全面优化轮）
+
+规范已写但此前未实现的条目，本轮全部落地（分支 `feat/ui-polish`）：
+
+- **语义色接入 AntD**：`colorSuccess/colorWarning/colorError` = 判定三色，Tag/Alert/Popconfirm 不再出现 AntD 默认红绿。
+- **暗色主按钮墨字**：`colorTextLightSolid: #14181F`（§3 规定），白字 3.2:1 不达标已弃用。
+- **侧栏/代码色**：`--sidebar`（亮 `#FFFFFF` / 暗 `#171C24`）、`--code-text`（暗 `#C4CDD8`）、`--code-line`（暗 `#566070`，行号色待 Monaco 自定义主题时接入）。
+- **Menu 选中态**：cobalt-soft 底 + cobalt 字（§5），经 `components.Menu.itemSelectedBg/itemSelectedColor`。
+- **圆角三档**：交互件 6（token `borderRadius`）、面板 8（Card/Table/Modal/Drawer `borderRadiusLG`）。
+- **动效 token**：`--motion-fast: 150ms` / `--motion-base: 220ms`；ledger 行 hover 用 `--hover-tint`（§6 允许的交互态反馈，无浮起无入场）。
+- **等宽栈常量**：`tokens.ts monoFontStack`（补 `Cascadia Mono`），TSX 与 CSS 单一来源。
+- **全局可达性**：`:focus-visible` 2px cobalt 焦点环、`::selection`、`prefers-reduced-motion` 全局降级（index.css）。
+- **面包屑可逐级点击**（§5），末级为当前页纯文本。
+- 深浅实测对比度：ink-2 6.22:1 / ink 12.91:1 / cobalt 链接 6.18:1 / 主按钮墨字 6.18:1（均 ≥4.5 AA）。
