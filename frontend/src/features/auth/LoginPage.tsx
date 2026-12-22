@@ -158,9 +158,9 @@ export function LoginPage() {
   };
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <Card style={{ width: 380 }}>
-        <Typography.Title level={4} style={{ marginTop: 0 }}>
+    <main className="auth-page">
+      <Card className="auth-card">
+        <Typography.Title level={4} className="page-heading" style={{ marginTop: 0 }}>
           多 Agent 代码评审平台
         </Typography.Title>
         <Tabs
@@ -193,6 +193,6 @@ export function LoginPage() {
           )}
         </div>
       </Card>
-    </div>
+    </main>
   );
 }

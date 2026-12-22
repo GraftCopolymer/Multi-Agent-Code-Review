@@ -11,9 +11,15 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Avatar, Button, Dropdown, Layout, Menu, Space, theme as antdTheme } from "antd";
+import { Avatar, Button, Dropdown, Layout, Menu } from "antd";
 import { useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { apiGet, apiPost, setToken } from "../api/client";
 import { taskDisplayTitle } from "../features/reviews/taskDisplay";
 import { useSession } from "./auth";
@@ -48,7 +54,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   const { theme, setTheme } = useTheme();
   const { user: me } = useSession();
   const queryClient = useQueryClient();
-  const { token: antdToken } = antdTheme.useToken();
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(
     localStorage.getItem("review.sidebar") === "collapsed",
   );
@@ -65,7 +71,8 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   const reviewId = location.pathname.match(/^\/reviews\/([^/]+)/)?.[1];
   const { data: reviewTask } = useQuery({
     queryKey: ["review-task", reviewId],
-    queryFn: () => apiGet<import("../api/types").TaskDetailOut>(`/api/reviews/${reviewId}`),
+    queryFn: () =>
+      apiGet<import("../api/types").TaskDetailOut>(`/api/reviews/${reviewId}`),
     enabled: Boolean(reviewId),
     retry: false,
     staleTime: 5 * 60 * 1000,
@@ -92,7 +99,8 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
     .split("/")
     .filter(Boolean)
     .map((segment, index) => {
-      if (index === 1 && projectId === segment) return project?.name ?? "项目详情";
+      if (index === 1 && projectId === segment)
+        return project?.name ?? "项目详情";
       if (index === 1 && reviewId === segment)
         return reviewTask ? taskDisplayTitle(reviewTask) : "评审报告";
       return CRUMB_LABELS[segment] ?? decodeURIComponent(segment);
@@ -105,143 +113,155 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
           { label: "主页", to: "/home" },
           ...segments.map((label, index) => ({
             label,
-            to: index === segments.length - 1 ? undefined : `/${parts.slice(0, index + 1).join("/")}`,
+            to:
+              index === segments.length - 1
+                ? undefined
+                : `/${parts.slice(0, index + 1).join("/")}`,
           })),
         ];
 
   return (
-    <Layout style={{ minHeight: "100vh", background: antdToken.colorBgLayout }}>
+    <Layout className="app-shell" hasSider>
       <Layout.Sider
+        className="app-shell-sidebar"
+        classNames={{ body: "app-shell-sidebar-body" }}
         collapsible
         collapsed={collapsed}
         trigger={null}
         theme="light"
-        width={168}
-        collapsedWidth={48}
+        width={224}
+        collapsedWidth={56}
         breakpoint="lg"
         onBreakpoint={(broken) => setCollapsed(broken)}
-        style={{
-          borderRight: `1px solid ${antdToken.colorBorderSecondary}`,
-          background: "var(--sidebar, #ffffff)",
-        }}
       >
         <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: collapsed ? "center" : "space-between",
-            padding: "10px 12px",
-            fontWeight: 650,
-            fontSize: 14,
-          }}
+          className={`app-shell-brand${collapsed ? " app-shell-brand--collapsed" : ""}`}
         >
-          {!collapsed && <span>评审台</span>}
+          {!collapsed && (
+            <span className="app-shell-brand-label">
+              <img src="/favicon.svg" alt="" width={30} height={30} />
+              评审台
+            </span>
+          )}
           <Button
+            className="app-shell-sidebar-toggle"
             type="text"
-            size="small"
             aria-label="折叠侧边栏"
+            aria-expanded={!collapsed}
+            aria-controls="app-shell-navigation"
             icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
             onClick={toggleCollapsed}
           />
         </div>
         <Menu
+          id="app-shell-navigation"
+          className="app-shell-menu"
           mode="inline"
           inlineCollapsed={collapsed}
-          selectedKeys={[MENU_ITEMS.find((item) => location.pathname === item.key || location.pathname.startsWith(`${item.key}/`))?.key ?? "/tasks"]}
+          selectedKeys={[
+            MENU_ITEMS.find(
+              (item) =>
+                location.pathname === item.key ||
+                location.pathname.startsWith(`${item.key}/`),
+            )?.key ?? "/tasks",
+          ]}
           items={MENU_ITEMS.map((item) => ({
             key: item.key,
             icon: item.icon,
             label: (
-              <NavLink to={item.key} className={({ isActive }) => (isActive ? "active" : "")}>
+              <NavLink
+                to={item.key}
+                className={({ isActive }) => (isActive ? "active" : "")}
+              >
                 {item.label}
               </NavLink>
             ),
             onClick: () => navigate(item.key),
           }))}
-          style={{ borderInlineEnd: "none", background: "transparent" }}
         />
         <div
-          style={{
-            marginTop: "auto",
-            padding: "10px 12px",
-            borderTop: `1px solid ${antdToken.colorBorderSecondary}`,
-          }}
+          className={`app-shell-sidebar-user${collapsed ? " app-shell-sidebar-user--collapsed" : ""}`}
         >
-          <Space>
-            <Avatar size="small" icon={<UserOutlined />} />
-            {!collapsed && me?.username}
-          </Space>
+          <Avatar
+            className="app-shell-avatar"
+            size="small"
+            icon={<UserOutlined />}
+            aria-hidden="true"
+          />
+          {!collapsed && (
+            <span className="app-shell-user-name">{me?.username}</span>
+          )}
         </div>
       </Layout.Sider>
-      <Layout>
-        <Layout.Header
-          style={{
-            background: antdToken.colorBgContainer,
-            borderBottom: `1px solid ${antdToken.colorBorderSecondary}`,
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "0 20px",
-            height: 44,
-            lineHeight: "44px",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              minWidth: 0,
-              flex: "0 1 auto",
-              overflow: "hidden",
-              whiteSpace: "nowrap",
-            }}
-          >
-          {crumbs.map((crumb, index) => {
-            const isLast = index === crumbs.length - 1;
-            const crumbStyle: React.CSSProperties = {
-              color: isLast ? antdToken.colorText : antdToken.colorTextSecondary,
-              fontWeight: isLast ? 600 : 400,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              textDecoration: "none",
-              transition: "color var(--motion-fast, 150ms) ease",
-            };
-            return (
-              <span
-                key={`${crumb.label}-${index}`}
-                style={{
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {index > 0 && (
-                  <span style={{ margin: "0 6px", color: antdToken.colorTextSecondary }}>/</span>
-                )}
-                {crumb.to && !isLast ? (
-                  <Link to={crumb.to} style={crumbStyle}>
-                    {crumb.label}
-                  </Link>
-                ) : (
-                  <span style={crumbStyle}>{crumb.label}</span>
-                )}
-              </span>
-            );
-          })}
+      <Layout className="app-shell-main">
+        <Layout.Header className="app-shell-header">
+          <div className="app-shell-breadcrumb">
+            {crumbs.map((crumb, index) => {
+              const isLast = index === crumbs.length - 1;
+              return (
+                <span
+                  className="app-shell-crumb"
+                  key={`${crumb.label}-${index}`}
+                >
+                  {index > 0 && (
+                    <span
+                      className="app-shell-crumb-divider"
+                      aria-hidden="true"
+                    >
+                      /
+                    </span>
+                  )}
+                  {crumb.to && !isLast ? (
+                    <Link to={crumb.to} className="app-shell-crumb-link">
+                      {crumb.label}
+                    </Link>
+                  ) : (
+                    <span
+                      className="app-shell-crumb-current"
+                      aria-current="page"
+                    >
+                      {crumb.label}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
           </div>
-          <span style={{ marginLeft: "auto" }} />
-          <Space>
+          <div className="app-shell-header-actions">
             <ThemeSwitcher theme={theme} setTheme={setTheme} />
             <Dropdown
               trigger={["click"]}
-              menu={{ items: [{ key: "logout", label: "登出", onClick: () => void logout() }] }}
+              open={userMenuOpen}
+              onOpenChange={setUserMenuOpen}
+              menu={{
+                items: [
+                  {
+                    key: "logout",
+                    label: "登出",
+                    onClick: () => void logout(),
+                  },
+                ],
+              }}
             >
-              <span style={{ cursor: "pointer" }}>
-                <Avatar size="small" icon={<UserOutlined />} /> {me?.username}
-              </span>
+              <button
+                className="app-shell-user-trigger"
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={userMenuOpen}
+                aria-label={me?.username || "用户菜单"}
+              >
+                <Avatar
+                  className="app-shell-avatar"
+                  size="small"
+                  icon={<UserOutlined />}
+                  aria-hidden="true"
+                />
+                <span className="app-shell-user-name">{me?.username}</span>
+              </button>
             </Dropdown>
-          </Space>
+          </div>
         </Layout.Header>
-        <Layout.Content style={{ padding: "16px 20px" }}>
+        <Layout.Content className="app-shell-content">
           <Outlet />
           {children}
         </Layout.Content>
@@ -258,16 +278,22 @@ function ThemeSwitcher({
   setTheme: (t: "light" | "dark" | "system") => void;
 }) {
   const LABELS = { light: "浅色", dark: "深色", system: "跟随系统" } as const;
-  const icons = { light: <SunOutlined />, dark: <MoonOutlined />, system: <DesktopOutlined /> };
+  const icons = {
+    light: <SunOutlined />,
+    dark: <MoonOutlined />,
+    system: <DesktopOutlined />,
+  };
   return (
     <Dropdown
       trigger={["click"]}
       menu={{
-        items: (Object.keys(LABELS) as (keyof typeof LABELS)[]).map((value) => ({
-          key: value,
-          icon: icons[value],
-          label: LABELS[value],
-        })),
+        items: (Object.keys(LABELS) as (keyof typeof LABELS)[]).map(
+          (value) => ({
+            key: value,
+            icon: icons[value],
+            label: LABELS[value],
+          }),
+        ),
         selectable: true,
         selectedKeys: [theme],
         onClick: ({ key }) => setTheme(key as "light" | "dark" | "system"),
