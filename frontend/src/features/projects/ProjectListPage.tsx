@@ -51,11 +51,12 @@ export function ProjectListPage() {
   }
 
   return (
-    <div>
-      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
-        项目
-      </Typography.Text>
-      <Space wrap style={{ marginBottom: 14 }}>
+    <div className="project-list-page">
+      <header className="project-list-heading">
+        <h1 className="page-heading">项目</h1>
+        <p className="page-description">管理已加入的项目和评审范围。</p>
+      </header>
+      <Space wrap className="page-toolbar" style={{ marginBottom: 14 }}>
         <Button
           type={scope === "joined" ? "primary" : "text"}
           style={{ borderRadius: 999 }}
@@ -84,7 +85,7 @@ export function ProjectListPage() {
       {isLoading ? (
         <Space direction="vertical" style={{ width: "100%" }} size={10} role="status" aria-label="正在加载项目">
           {Array.from({ length: 3 }, (_, index) => (
-            <Card key={index} style={{ borderRadius: 8 }}>
+            <Card key={index} className="page-surface">
               <Skeleton active title={{ width: "30%" }} paragraph={{ rows: 2, width: ["55%", "40%"] }} />
             </Card>
           ))}
@@ -105,7 +106,7 @@ export function ProjectListPage() {
             <Card
               key={project.id}
               hoverable
-              style={{ borderRadius: 8 }}
+              className="page-surface project-list-card"
               onClick={() => navigate(`/projects/${project.id}`)}
             >
               <Typography.Text strong style={{ fontSize: 14 }}>

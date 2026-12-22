@@ -60,9 +60,11 @@ export function ExecutionPage() {
 
   return (
     <div>
-      <Typography.Title level={4} style={{ marginTop: 0 }}>
-        评审执行中
-      </Typography.Title>
+      <header className="page-hero execution-page-hero">
+        <Typography.Title level={4} className="page-heading" style={{ margin: 0 }}>
+          评审执行中
+        </Typography.Title>
+      </header>
       {status === "error" && (
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
           <Typography.Text type="danger">进度流中断，以下为已收到的最新状态。</Typography.Text>
@@ -71,17 +73,19 @@ export function ExecutionPage() {
         </div>
       )}
       <Space orientation="vertical" style={{ width: "100%" }} size={16}>
-        <div style={{ display: "flex", gap: 10 }}>
+        <div className="execution-stages" style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
           {STAGES.map((stage, index) => {
             const current = stageIndex === -1 ? 0 : stageIndex;
             const reached = index <= current || reportReady;
             return (
               <div
                 key={stage.key}
+                className="execution-stage"
                 style={{
-                  flex: 1,
+                  flex: "1 1 140px",
+                  minWidth: 0,
                   padding: "8px 12px",
-                  borderRadius: 6,
+                  borderRadius: 12,
                   border: `1px solid ${reached ? token.colorPrimary : token.colorBorderSecondary}`,
                   fontWeight: index === current ? 650 : 400,
                 }}
@@ -104,7 +108,7 @@ export function ExecutionPage() {
                   ? "失败"
                   : "评审中";
             return (
-              <Card key={key} size="small" style={{ minWidth: 150 }}>
+              <Card key={key} size="small" className="metric-card" style={{ minWidth: 150 }}>
                 <Typography.Text strong>{label}</Typography.Text>
                 <div style={{ color: token.colorTextSecondary, fontSize: 12, marginTop: 2 }}>{text}</div>
               </Card>

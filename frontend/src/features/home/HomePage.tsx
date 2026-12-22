@@ -54,8 +54,14 @@ export function HomePage() {
   }
 
   return (
-    <div>
-      <Space wrap style={{ marginBottom: 14 }}>
+    <div className="home-page">
+      <header className="page-hero">
+        <div>
+          <h1 className="page-heading">评审工作台</h1>
+          <p className="page-description">查看近期评审动态，按时间、状态和结论筛选任务。</p>
+        </div>
+      </header>
+      <Space wrap className="page-toolbar" style={{ marginBottom: 14 }}>
         <FilterPills
           label="时间"
           options={RANGE_OPTIONS}

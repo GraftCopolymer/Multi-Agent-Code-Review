@@ -110,3 +110,14 @@
 - **全局可达性**：`:focus-visible` 2px cobalt 焦点环、`::selection`、`prefers-reduced-motion` 全局降级（index.css）。
 - **面包屑可逐级点击**（§5），末级为当前页纯文本。
 - 深浅实测对比度：ink-2 6.22:1 / ink 12.91:1 / cobalt 链接 6.18:1 / 主按钮墨字 6.18:1（均 ≥4.5 AA）。
+
+## 10. Mint/Teal dashboard 视觉迁移（2026-12-22）
+
+本轮参考 To-Tokens dashboard 的可观察风格特征，完成界面视觉迁移：
+
+- **画布**：浅色使用柔和薄荷灰绿 `#F2F7F5`，深色使用低亮度 green-gray `#14231F`；主内容仍保持足够留白。
+- **品牌交互色**：teal `#117563`（深色 `#79D4BB`）用于主按钮、链接、导航选中态和焦点，不替代 GREEN/YELLOW/RED 判定语义色。
+- **Surface**：白色/深色面板使用 10–16px 圆角和柔和阴影；hero 使用暖白/深橄榄表面；指标/Agent 卡支持 mint、peach、lavender 三种低饱和辅助面。
+- **应用壳**：侧栏 224/56px、顶栏 64px、响应式内容 gutter；用户菜单改为原生 button 语义，品牌 favicon 作为侧栏标识。
+- **页面层级**：共享 `.page-heading`、`.page-description`、`.page-hero`、`.page-surface`、`.page-toolbar`、`.metric-card`、`.auth-card` 和 `.agent-editor` 类统一页面节奏；任务列表仍保持 ledger 行，结果页保留证据轨道和代码优先层级。
+- **约束**：不复制参考站源码、品牌或业务数据；不改变 API、路由、提交逻辑、权限和评审语义。暗色、键盘焦点、reduced-motion 与 375px 布局继续按原规范验收。

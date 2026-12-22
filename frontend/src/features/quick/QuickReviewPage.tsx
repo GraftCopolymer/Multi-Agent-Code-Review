@@ -34,17 +34,18 @@ export function QuickReviewPage() {
   }
 
   return (
-    <div>
-      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
+    <div className="quick-review-page">
+      <Typography.Text className="page-heading" style={{ fontSize: 18, fontWeight: 700, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
         快速评审
       </Typography.Text>
       <div
+        className="page-hero quick-review-hero"
         style={{
-          border: "2px dashed var(--cobalt, #2C4FC4)",
-          borderRadius: 8,
-          padding: "18px 16px",
+          border: "1px solid var(--hero-border)",
+          borderRadius: 22,
+          padding: "24px 20px",
           textAlign: "center",
-          marginBottom: 16,
+          marginBottom: 20,
         }}
       >
         <Typography.Text strong style={{ fontSize: 14 }}>
@@ -62,9 +63,9 @@ export function QuickReviewPage() {
         </Button>
       </div>
 
-      <Typography.Text strong>我的快速评审历史</Typography.Text>
-      <div style={{ marginTop: 10 }}>
-        <div style={{ border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, overflow: "hidden" }}>
+      <Typography.Text strong className="quick-review-history-title">我的快速评审历史</Typography.Text>
+      <div className="page-surface quick-review-history" style={{ marginTop: 10 }}>
+        <div className="task-feed-surface" style={{ overflow: "hidden" }}>
           {(data?.items ?? []).length === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -219,7 +220,7 @@ function QuickReviewDrawer({
       >
         <Button>上传文件</Button>
       </Upload>
-      <details style={{ marginTop: 16 }}>
+      <details className="agent-editor" style={{ marginTop: 16 }}>
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>
           本次 Agent 提示词覆盖（可选）
         </summary>

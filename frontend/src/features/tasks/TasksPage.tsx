@@ -1,4 +1,4 @@
-import { Input, Select, Space, Typography } from "antd";
+import { Input, Select, Space } from "antd";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -75,11 +75,12 @@ export function TasksPage() {
   }
 
   return (
-    <div>
-      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
-        全部任务
-      </Typography.Text>
-      <Space wrap style={{ marginBottom: 14 }} size={14}>
+    <div className="tasks-page">
+      <header className="tasks-page-heading">
+        <h1 className="page-heading">全部任务</h1>
+        <p className="page-description">浏览并筛选所有评审任务。</p>
+      </header>
+      <Space wrap className="page-toolbar" style={{ marginBottom: 14 }} size={14}>
         <Select
           placeholder="全部项目"
           allowClear

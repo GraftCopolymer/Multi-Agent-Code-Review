@@ -4,6 +4,7 @@ import { ThemeContext, type ResolvedTheme, type ThemeMode } from "./context";
 import { darkTokens, lightTokens } from "./tokens";
 
 const THEME_KEY = "review.theme";
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 function readPersisted(): ThemeMode {
   const stored = localStorage.getItem(THEME_KEY);
@@ -24,9 +25,7 @@ function applyVariables(resolved: ResolvedTheme): void {
   for (const [name, value] of Object.entries(tokens.cssVariables)) {
     root.style.setProperty(name, value);
   }
-  // 画布底色贯通到 body（防止视口边缘/回弹露出 UA 白底），并让 UA 组件
-  // （滚动条、表单控件）随主题渲染
-  root.style.setProperty("--app-bg", String(tokens.antd.colorBgLayout));
+  // 同步滚动条、表单控件等浏览器原生 UI。
   root.style.colorScheme = resolved;
   root.dataset.theme = resolved;
 }
@@ -34,6 +33,17 @@ function applyVariables(resolved: ResolvedTheme): void {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<ThemeMode>(readPersisted);
   const [systemDark, setSystemDark] = useState(systemTheme);
+  const [reduceMotion, setReduceMotion] = useState(
+    () => window.matchMedia(REDUCED_MOTION).matches,
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia(REDUCED_MOTION);
+    const listener = (event: MediaQueryListEvent) =>
+      setReduceMotion(event.matches);
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -62,8 +72,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     [mode, resolved],
   );
 
-  const tokens = resolved === "dark" ? darkTokens.antd : lightTokens.antd;
-  const vars = resolved === "dark" ? darkTokens.cssVariables : lightTokens.cssVariables;
+  const { antd: tokens, cssVariables: vars } =
+    resolved === "dark" ? darkTokens : lightTokens;
 
   return (
     <ThemeContext.Provider value={value}>
@@ -71,19 +81,24 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         button={{ autoInsertSpace: false }}
         theme={{
           algorithm:
-            resolved === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-          token: tokens,
-          // 面板半径 8（文档 §2：交互件 6 / 面板 8 / 外框 10）；
-          // 当前菜单 = cobalt-soft 底 + cobalt 字（文档 §5）
+            resolved === "dark"
+              ? antdTheme.darkAlgorithm
+              : antdTheme.defaultAlgorithm,
+          token: { ...tokens, motion: !reduceMotion },
           components: {
-            Card: { borderRadiusLG: 8 },
-            Table: { borderRadiusLG: 8 },
-            Modal: { borderRadiusLG: 8 },
-            Drawer: { borderRadiusLG: 8 },
+            Card: { borderRadiusLG: 16 },
+            Table: { borderRadiusLG: 14 },
+            Modal: { borderRadiusLG: 16 },
+            Drawer: { borderRadiusLG: 16 },
             Menu: {
-              itemSelectedBg: vars["--cobalt-soft"],
-              itemSelectedColor: vars["--cobalt"],
-              itemBorderRadius: 6,
+              itemSelectedBg: vars["--brand-soft"],
+              itemSelectedColor: vars["--brand"],
+              itemHoverBg: vars["--hover-tint"],
+              itemBorderRadius: 10,
+              itemHeight: 44,
+              itemMarginInline: 6,
+              collapsedWidth: 56,
+              collapsedIconSize: 18,
             },
           },
         }}

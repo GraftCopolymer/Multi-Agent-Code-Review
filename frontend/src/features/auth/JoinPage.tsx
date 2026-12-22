@@ -52,9 +52,9 @@ export function JoinPage() {
   const loginUrl = `/login?next=${encodeURIComponent(`/join?token=${token ?? ""}`)}`;
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <Card style={{ width: 400 }}>
-        <Typography.Title level={4} style={{ marginTop: 0 }}>
+    <main className="auth-page">
+      <Card className="auth-card">
+        <Typography.Title level={4} className="page-heading" style={{ marginTop: 0 }}>
           项目邀请
         </Typography.Title>
         {!token && (
@@ -77,6 +77,6 @@ export function JoinPage() {
         )}
         {message && <Typography.Text type="danger">{message}</Typography.Text>}
       </Card>
-    </div>
+    </main>
   );
 }

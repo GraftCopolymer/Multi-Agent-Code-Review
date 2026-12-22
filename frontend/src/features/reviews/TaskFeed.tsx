@@ -94,13 +94,10 @@ function TaskFeedSkeleton({ count = 3 }: { count?: number }) {
   const { token } = theme.useToken();
   return (
     <div
+      className="page-surface task-feed-skeleton"
       role="status"
       aria-label="正在加载评审任务"
-      style={{
-        border: `1px solid ${token.colorBorderSecondary}`,
-        borderRadius: 8,
-        padding: "2px 16px",
-      }}
+      style={{ padding: "2px 16px" }}
     >
       {Array.from({ length: count }, (_, index) => (
         <div
@@ -171,8 +168,8 @@ export function TaskFeed({
     );
   }
   return (
-    <div>
-      <div style={{ border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, overflow: "hidden" }}>
+    <div className="task-feed">
+      <div className="page-surface task-feed-surface">
         {items.map((item) => (
           <TaskRow key={item.task_id} item={item} />
         ))}

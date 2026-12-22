@@ -63,10 +63,11 @@ function SettingsBody({ projectId }: { projectId: string }) {
     SECTIONS.find((section) => location.pathname.endsWith(`/${section.key}`))?.key ?? "general";
 
   return (
-    <div>
-      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
-        设置
-      </Typography.Text>
+    <div className="settings-page page-stack">
+      <header className="page-header">
+        <h1 className="page-heading">设置</h1>
+        <p className="page-description">管理项目评审策略、仓库和协作权限。</p>
+      </header>
       {project.role === "member" && (
         <Typography.Paragraph>
           <Typography.Text type="secondary">

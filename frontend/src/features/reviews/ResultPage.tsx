@@ -160,10 +160,10 @@ export function ResultPage() {
   );
   return (
     <main className="review-report">
-      <header className="review-report-header">
+      <header className="review-report-header page-hero">
         <VerdictSeal key={id} verdict={result.conclusion.verdict} />
         <div className="review-report-heading">
-          <Typography.Title level={4} style={{ marginTop: 0 }}>
+          <Typography.Title level={4} className="page-heading" style={{ marginTop: 0 }}>
             {taskQuery.data ? taskDisplayTitle(taskQuery.data) : "评审报告"}
           </Typography.Title>
           <div className="review-report-meta">
@@ -218,7 +218,7 @@ export function ResultPage() {
 
       <AgentStrip result={result} />
       <div className="review-report-columns">
-        <Card title={`最终问题（${result.final_findings.length}）`}>
+        <Card className="page-surface" title={`最终问题（${result.final_findings.length}）`}>
           {result.final_findings.length === 0 && (
             <Typography.Text type="secondary">
               未发现需要处理的问题。
@@ -272,7 +272,7 @@ export function ResultPage() {
           })}
         </Card>
         <div className="review-report-secondary">
-          <Card title="代码定位">
+          <Card className="page-surface" title="代码定位">
             <CodePanel
               taskId={id}
               snapshots={snapshots}
@@ -284,7 +284,7 @@ export function ResultPage() {
               }
             />
           </Card>
-          <Card title="来源与仲裁">
+          <Card className="page-surface" title="来源与仲裁">
             <EvidenceRail
               result={result}
               expanded={(searchParams.get("evidence") ?? "")
