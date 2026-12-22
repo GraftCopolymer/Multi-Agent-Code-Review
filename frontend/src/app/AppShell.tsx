@@ -169,7 +169,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         >
           <Space>
             <Avatar size="small" icon={<UserOutlined />} />
-            {me?.username}
+            {!collapsed && me?.username}
           </Space>
         </div>
       </Layout.Sider>
