@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Modal, Select, Typography } from "antd";
+import { Alert, Button, Card, Input, Modal, Popconfirm, Select, Skeleton, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -135,9 +135,11 @@ export function MembersSection({
   }
 
   return (
-    <div style={{ maxWidth: 600 }}>
+    <div style={{ maxWidth: 560 }}>
       {(members.isPending || invites.isPending) && (
-        <Typography.Text>加载中…</Typography.Text>
+        <div role="status" aria-label="正在加载成员信息">
+          <Skeleton active title={{ width: "25%" }} paragraph={{ rows: 4, width: ["70%", "55%", "62%", "48%"] }} />
+        </div>
       )}
       {(error || members.error || invites.error) && (
         <Alert
@@ -176,14 +178,20 @@ export function MembersSection({
               <Typography.Text>{roleLabel(member.role)}</Typography.Text>
             )}
             {mayManageMember(member.role) && (
-              <Button
-                size="small"
-                danger
+              <Popconfirm
+                title={`移除成员 ${member.username}？`}
+                description="移除后其成员访问权限立即收回。"
+                okText="确认移除"
+                cancelText="取消"
+                okButtonProps={{ danger: true, size: "small" }}
+                cancelButtonProps={{ size: "small" }}
+                onConfirm={() => void removeMember(member.user_id)}
                 disabled={busy}
-                onClick={() => void removeMember(member.user_id)}
               >
-                移除
-              </Button>
+                <Button size="small" danger disabled={busy}>
+                  移除
+                </Button>
+              </Popconfirm>
             )}
           </div>
         ))}
@@ -252,15 +260,20 @@ export function MembersSection({
               · 过期 {new Date(invite.expires_at).toLocaleDateString("zh-CN")}
             </Typography.Text>
             {canInviteMembers && invite.status === "pending" && (
-              <Button
+              <Popconfirm
+                title="撤销该邀请？"
+                description="撤销后邀请链接立即失效。"
+                okText="确认撤销"
+                cancelText="取消"
+                okButtonProps={{ danger: true, size: "small" }}
+                cancelButtonProps={{ size: "small" }}
+                onConfirm={() => void revoke(invite.id)}
                 disabled={busy}
-                size="small"
-                danger
-                style={{ marginLeft: 8 }}
-                onClick={() => void revoke(invite.id)}
               >
-                撤销
-              </Button>
+                <Button disabled={busy} size="small" danger>
+                  撤销
+                </Button>
+              </Popconfirm>
             )}
           </div>
         ))}

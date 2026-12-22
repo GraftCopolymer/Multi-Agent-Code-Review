@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Segmented, Space, Typography } from "antd";
+import { Alert, Segmented, Skeleton, Space, Typography } from "antd";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiGet } from "../../../api/client";
 import type { ProjectDetail } from "../../../api/types";
@@ -41,7 +41,11 @@ function SettingsBody({ projectId }: { projectId: string }) {
   });
 
   if (isPending) {
-    return <Typography.Text>加载中…</Typography.Text>;
+    return (
+      <div role="status" aria-label="正在加载项目设置">
+        <Skeleton active title={{ width: "25%" }} paragraph={{ rows: 5, width: ["68%", "55%", "62%", "48%", "40%"] }} />
+      </div>
+    );
   }
   if (error || !project) {
     const status = (error as { status?: number })?.status;
@@ -60,6 +64,9 @@ function SettingsBody({ projectId }: { projectId: string }) {
 
   return (
     <div>
+      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
+        设置
+      </Typography.Text>
       {project.role === "member" && (
         <Typography.Paragraph>
           <Typography.Text type="secondary">

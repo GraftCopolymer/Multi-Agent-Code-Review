@@ -86,5 +86,7 @@ it("reveals a new invite token once, keeps it out of the current URL, and revoke
     expect(screen.queryByText("ephemeral-token")).not.toBeInTheDocument(),
   );
   await user.click(screen.getByRole("button", { name: "撤销" }));
+  // 危险操作需二次确认（Popconfirm）
+  await user.click(await screen.findByRole("button", { name: "确认撤销" }));
   expect(apiDelete).toHaveBeenCalledWith("/api/projects/p1/invites/i2");
 });

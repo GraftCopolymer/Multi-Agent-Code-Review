@@ -8,10 +8,15 @@ interface Palette {
   antd: Record<string, string | number>;
 }
 
+/** 代码 / SHA / 行号专用等宽栈（文档 §4：只用于代码内容，禁止作数据标签） */
+export const monoFontStack =
+  '"JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, monospace';
+
 export const lightTokens: Palette = {
   cssVariables: {
     "--paper": "#F7F8FA",
     "--panel": "#FFFFFF",
+    "--sidebar": "#FFFFFF",
     "--ink": "#1C2430",
     "--ink-2": "#5A6472",
     "--hairline": "#E2E6EB",
@@ -24,10 +29,16 @@ export const lightTokens: Palette = {
     "--red": "#C0392B",
     "--red-bg": "#FBECEA",
     "--code-bg": "#F0F2F5",
+    "--code-text": "#1C2430",
+    "--hover-tint": "rgba(28, 36, 48, 0.04)",
   },
   antd: {
     colorPrimary: "#2C4FC4",
     colorInfo: "#2C4FC4",
+    // 语义色 = 判定三色（文档 §1"颜色即结论"，禁用 AntD 默认红绿）
+    colorSuccess: "#2E7D44",
+    colorWarning: "#B7791F",
+    colorError: "#C0392B",
     colorBgLayout: "#F7F8FA",
     colorText: "#1C2430",
     colorTextSecondary: "#5A6472",
@@ -43,6 +54,7 @@ export const darkTokens: Palette = {
   cssVariables: {
     "--canvas": "#14181F",
     "--panel": "#1B222C",
+    "--sidebar": "#171C24",
     "--ink": "#E3E7EE",
     "--ink-2": "#98A2B3",
     "--hairline": "#2A323E",
@@ -55,11 +67,19 @@ export const darkTokens: Palette = {
     "--red": "#E57368",
     "--red-bg": "#2E1F1E",
     "--code-bg": "#10141A",
+    "--code-text": "#C4CDD8",
+    "--code-line": "#566070",
+    "--hover-tint": "rgba(227, 231, 238, 0.05)",
   },
   antd: {
     colorPrimary: "#7C93F0",
     colorInfo: "#7C93F0",
+    colorSuccess: "#6FC28B",
+    colorWarning: "#E0B35C",
+    colorError: "#E57368",
     colorBgLayout: "#14181F",
+    // 文档 §3：暗色主按钮为靛蓝底 + 墨色文字（白字对比度仅 ~3.2:1 不达标）
+    colorTextLightSolid: "#14181F",
     colorText: "#E3E7EE",
     colorTextSecondary: "#98A2B3",
     colorBorder: "#2A323E",
@@ -82,4 +102,10 @@ export const verdictStyles = {
     yellow: { color: "#E0B35C", background: "#2B2519", border: "#4A3F22" },
     red: { color: "#E57368", background: "#2E1F1E", border: "#54302D" },
   },
+} as const;
+
+/** 交互态三件套（进行中徽标 / 进度条 / 链接强调底色），取 cobalt 色系 */
+export const accentStyles = {
+  light: { color: "#2C4FC4", background: "#EEF1FB", border: "#C4D0F2" },
+  dark: { color: "#7C93F0", background: "#232C44", border: "#34406B" },
 } as const;

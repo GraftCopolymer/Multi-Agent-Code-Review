@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -65,8 +65,11 @@ describe("AppShell", () => {
   it("keeps the projects menu selected on nested project routes", async () => {
     apiGet.mockResolvedValue({ id: "u1", email: "e@example.com", username: "dev" });
     renderAt("/projects/p1/tasks");
-    await screen.findByRole("link", { name: "项目" });
-    expect(screen.getByRole("link", { name: "项目" }).className).toContain("active");
+    // 面包屑与侧栏菜单都有"项目"链接；菜单选中态断言限定在侧栏菜单内
+    const menu = screen.getByRole("menu");
+    await waitFor(() => {
+      expect(within(menu).getByRole("link", { name: "项目" }).className).toContain("active");
+    });
   });
 
   it("collapses to icon-only sidebar and persists", async () => {

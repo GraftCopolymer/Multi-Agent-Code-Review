@@ -37,7 +37,7 @@ export function TasksPage() {
     limit,
     offset,
   };
-  const { data, isFetching } = useTasks(feedParams);
+  const { data, isFetching, isError, refetch } = useTasks(feedParams);
 
   const { data: projects } = useQuery({
     queryKey: ["projects", "for-filter"],
@@ -76,9 +76,9 @@ export function TasksPage() {
 
   return (
     <div>
-      <Typography.Title level={4} style={{ marginTop: 0 }}>
+      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
         全部任务
-      </Typography.Title>
+      </Typography.Text>
       <Space wrap style={{ marginBottom: 14 }} size={14}>
         <Select
           placeholder="全部项目"
@@ -115,6 +115,8 @@ export function TasksPage() {
       <TaskFeed
         items={data?.items ?? []}
         loading={isFetching}
+        error={isError}
+        onRetry={() => void refetch()}
         emptyHint={<div>没有匹配的评审任务。<Link to="/quick-reviews?new=1">发起快速评审</Link>或调整筛选。</div>}
         pagination={
           <TaskListPagination

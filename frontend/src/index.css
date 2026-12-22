@@ -19,3 +19,31 @@ body {
 #root {
   min-height: 100vh;
 }
+
+/* 动效时长 token：快速反馈 150ms / 常规过渡 220ms（快进慢出） */
+:root {
+  --motion-fast: 150ms;
+  --motion-base: 220ms;
+}
+
+/* 键盘可达性：可见焦点环（AntD 自绘控件外的一律覆盖） */
+:focus-visible {
+  outline: 2px solid var(--cobalt, #2c4fc4);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--cobalt-soft, #eef1fb);
+  color: var(--ink, #1c2430);
+}
+
+/* 全局减动效：尊重系统设置（印章动画已在组件级单独处理） */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

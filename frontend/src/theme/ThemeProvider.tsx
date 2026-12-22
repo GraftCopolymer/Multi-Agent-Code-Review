@@ -1,4 +1,4 @@
-import { theme as antdTheme, ConfigProvider } from "antd";
+import { theme as antdTheme, App as AntdApp, ConfigProvider } from "antd";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ThemeContext, type ResolvedTheme, type ThemeMode } from "./context";
 import { darkTokens, lightTokens } from "./tokens";
@@ -63,6 +63,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 
   const tokens = resolved === "dark" ? darkTokens.antd : lightTokens.antd;
+  const vars = resolved === "dark" ? darkTokens.cssVariables : lightTokens.cssVariables;
 
   return (
     <ThemeContext.Provider value={value}>
@@ -72,9 +73,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           algorithm:
             resolved === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
           token: tokens,
+          // 面板半径 8（文档 §2：交互件 6 / 面板 8 / 外框 10）；
+          // 当前菜单 = cobalt-soft 底 + cobalt 字（文档 §5）
+          components: {
+            Card: { borderRadiusLG: 8 },
+            Table: { borderRadiusLG: 8 },
+            Modal: { borderRadiusLG: 8 },
+            Drawer: { borderRadiusLG: 8 },
+            Menu: {
+              itemSelectedBg: vars["--cobalt-soft"],
+              itemSelectedColor: vars["--cobalt"],
+              itemBorderRadius: 6,
+            },
+          },
         }}
       >
-        {children}
+        {/* antd App：全局 message/Modal 上下文（App.useApp） */}
+        <AntdApp>{children}</AntdApp>
       </ConfigProvider>
     </ThemeContext.Provider>
   );

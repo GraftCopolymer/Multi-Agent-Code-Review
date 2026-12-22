@@ -1,4 +1,4 @@
-import { Button, Drawer, Input, Typography, Upload, theme } from "antd";
+import { Button, Drawer, Empty, Input, Typography, Upload, theme } from "antd";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet, apiPost } from "../../api/client";
@@ -35,17 +35,20 @@ export function QuickReviewPage() {
 
   return (
     <div>
+      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
+        快速评审
+      </Typography.Text>
       <div
         style={{
-          border: "2px dashed #2C4FC4",
+          border: "2px dashed var(--cobalt, #2C4FC4)",
           borderRadius: 8,
           padding: "18px 16px",
           textAlign: "center",
           marginBottom: 16,
         }}
       >
-        <Typography.Text strong style={{ fontSize: 15 }}>
-          ⚡ 发起一次快速评审
+        <Typography.Text strong style={{ fontSize: 14 }}>
+          发起一次快速评审
         </Typography.Text>
         <div style={{ color: token.colorTextSecondary, fontSize: 12.5, marginTop: 4 }}>
           粘贴代码片段或上传文件，结果仅自己可见
@@ -63,9 +66,15 @@ export function QuickReviewPage() {
       <div style={{ marginTop: 10 }}>
         <div style={{ border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, overflow: "hidden" }}>
           {(data?.items ?? []).length === 0 ? (
-            <Typography.Text type="secondary" style={{ padding: 16, display: "block" }}>
-              还没有快速评审——点击上方按钮发起第一份
-            </Typography.Text>
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <span style={{ color: token.colorTextSecondary }}>
+                  还没有快速评审——点击上方按钮发起第一份
+                </span>
+              }
+              style={{ padding: "16px 0" }}
+            />
           ) : (
             (data?.items ?? []).map((item) => (
               <TaskRow

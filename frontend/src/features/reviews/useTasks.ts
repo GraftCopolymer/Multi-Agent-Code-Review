@@ -17,5 +17,17 @@ export function useTasks(params: TaskFeedParams) {
     queryKey: ["tasks", params],
     queryFn: () => apiGet<Paginated<TaskViewItem>>("/api/tasks", { ...params }),
     placeholderData: keepPreviousData,
+    // 列表里有进行中的任务时轻量轮询（5s），全部结束后停止
+    refetchInterval: (query) => {
+      const items = query.state.data?.items;
+      return items?.some(
+        (item) =>
+          item.state === "running" ||
+          item.state === "queued" ||
+          item.state === "cancelling",
+      )
+        ? 5000
+        : false;
+    },
   });
 }

@@ -132,3 +132,42 @@ dogfood 中提交的片段含明显 SQL 注入与除零 bug，评审结论为 **
 - **验证**：深色下标签计算色 `rgb(152,162,179)`；114 项测试 + lint + build 全绿。
 
 > 以上两条的修复先行合入（`fix(frontend): global reset + theme-following colors`），其余问题按 `ui-refactor-plan.md` 阶段推进。
+
+## 第二轮：全面风格/交互优化（2026-12-22，ui-ux-pro-max 规则库驱动）
+
+> 方法：ui-ux-pro-max 141 条 UX 规则 + 交付检查表逐条对照盘点结果；方向锚定 ui-design.md（审计案卷），只补"规范已写未实现"与"规范未覆盖的 UX 短板"。分支 `feat/ui-polish`。
+
+### D1 语义色未接入 AntD（规则 color-semantic / 颜色即结论）— 已修复
+AntD `colorSuccess/Warning/Error` 未映射判定三色，Tag/Alert/Popconfirm 的红绿来自 AntD 默认色，破坏"饱和色只表达判定"。已映射（亮 `#2E7D44/#B7791F/#C0392B`，暗 `#6FC28B/#E0B35C/#E57368`）。
+
+### D2 暗色主按钮白字对比度不足（规则 color-contrast）— 已修复
+暗色 cobalt `#7C93F0` 上白字仅 ~3.2:1。按设计文档 §3 落地 `colorTextLightSolid: #14181F`（墨字），实测 6.18:1。
+
+### D3 设计文档已规定未实现项 — 已补齐
+暗色侧栏 `#171C24`（--sidebar）、代码字色 `#C4CDD8`（--code-text）、行号色 `#566070`（--code-line）、Menu 选中态 cobalt-soft 底 + cobalt 字、面板圆角 8（Card/Table/Modal/Drawer）、radius 归一（stamp 5→6、文件侧栏 4→6）。
+
+### D4 全局键盘可达性缺失（规则 focus-states）— 已修复
+全局 `:focus-visible` 焦点环（2px cobalt）+ `::selection` + `prefers-reduced-motion` 全局降级；实测键盘焦点在 AntD 与非 AntD 元素上均可见。
+
+### D5 反馈体系缺失（规则 loading-states / empty-states / confirmation-dialogs / error-recovery）— 已修复
+- 加载：TaskFeed 骨架行（role=status）、项目页骨架卡、设置各节 Skeleton 替代"加载中…"文本；Spin 补 tip。
+- 空态：统一 antd Empty（文案保留），含动作链接。
+- 危险操作：成员移除/邀请撤销/停用 Webhook/重置 Secret（已启用时）补 Popconfirm 二次确认。
+- 错误：任务列表加载失败不再静默渲染空列表（Alert + 重试）；Alert 统一 `title=`（antd 6 现行 API，`message=` 已废弃）。
+
+### D6 任务列表无 live 刷新 — 已修复
+`useTasks` 在列表含 running/queued 任务时 5s 轮询，结束后自动停止。
+
+### D7 emoji 作图标（规则 no-emoji-icons）— 已修复
+项目卡 🔴🟡🟢 判定 emoji 改 VerdictDot（语义色圆点 + 文字标签，颜色不单独承载信息）；快速评审横幅 ⚡ 移除。
+
+### D8 品牌与元信息缺失 — 已修复
+`index.html`：`lang=zh-CN`、`<title>评审台</title>`、description、`theme-color` 双主题；favicon 紫色闪电改为品牌靛蓝。
+
+### D9 字号/宽度节奏漂移（规则 spacing-scale / font-scale）— 已修复
+页头统一 18px/650（项目/快速评审/全部任务/设置）；11.5/15px 归到 12/14；设置页 maxWidth 统一 560；搜索框统一 240px；ledger 行 hover tint（--hover-tint，安静交互反馈）。
+
+### 复测记录（agent-browser，遵守 fresh-ref 原则）
+- 双主题截图：主页/项目/设置/快速评审/375px 任务页；暗色对比度实测 ink-2 6.22:1、ink 12.91:1、cobalt 链接 6.18:1（全部 ≥4.5 AA）。
+- 375px：侧栏自动折叠、筛选折行、无横向滚动；发现并修复折叠态用户名溢出折行（cd0b58d）。
+- 门禁：114 测试 + eslint + tsc + build 全绿。

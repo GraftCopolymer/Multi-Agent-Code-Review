@@ -1,9 +1,11 @@
-import { Button, Card, Input, Modal, Space, Typography, theme } from "antd";
+import { App, Button, Card, Empty, Input, Modal, Skeleton, Space, Typography, theme } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { apiGet, apiPost } from "../../api/client";
 import type { ProjectOut } from "../../api/types";
+import { verdictStyles } from "../../theme/tokens";
+import { useTheme } from "../../theme/context";
 
 /** 项目菜单：列表（我加入的 / 我管理的筛选 + 关键字搜索）与创建对话框。 */
 export function ProjectListPage() {
@@ -50,6 +52,9 @@ export function ProjectListPage() {
 
   return (
     <div>
+      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
+        项目
+      </Typography.Text>
       <Space wrap style={{ marginBottom: 14 }}>
         <Button
           type={scope === "joined" ? "primary" : "text"}
@@ -77,11 +82,23 @@ export function ProjectListPage() {
       </Space>
 
       {isLoading ? (
-        <Typography.Text>加载中…</Typography.Text>
+        <Space direction="vertical" style={{ width: "100%" }} size={10} role="status" aria-label="正在加载项目">
+          {Array.from({ length: 3 }, (_, index) => (
+            <Card key={index} style={{ borderRadius: 8 }}>
+              <Skeleton active title={{ width: "30%" }} paragraph={{ rows: 2, width: ["55%", "40%"] }} />
+            </Card>
+          ))}
+        </Space>
       ) : visible.length === 0 ? (
-        <Typography.Text type="secondary">
-          没有匹配的项目——创建一个，或调整筛选
-        </Typography.Text>
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={
+            <span style={{ color: token.colorTextSecondary }}>
+              没有匹配的项目——创建一个，或调整筛选
+            </span>
+          }
+          style={{ padding: "24px 0" }}
+        />
       ) : (
         <Space direction="vertical" style={{ width: "100%" }} size={10}>
           {visible.map((project) => (
@@ -106,9 +123,11 @@ export function ProjectListPage() {
               </div>
               <div style={{ color: token.colorTextSecondary, fontSize: 12 }}>
                 最近任务：
-                {project.last_verdict
-                  ? verdictEmoji(project.last_verdict)
-                  : "尚无成功评审"}
+                {project.last_verdict ? (
+                  <VerdictDot verdict={project.last_verdict} />
+                ) : (
+                  "尚无成功评审"
+                )}
               </div>
             </Card>
           ))}
@@ -130,10 +149,37 @@ function roleLabel(role: string): string {
   return "Member";
 }
 
-function verdictEmoji(verdict: string): string {
-  if (verdict === "red") return "🔴 RED";
-  if (verdict === "yellow") return "🟡 YELLOW";
-  return "🟢 GREEN";
+/** 判定色圆点徽标（颜色即结论；不用 emoji，避免跨平台字形不一致） */
+export function VerdictDot({ verdict }: { verdict: string }) {
+  const { resolved } = useTheme();
+  const palette =
+    verdictStyles[resolved][verdict as keyof (typeof verdictStyles)["light"]];
+  if (!palette) return <span>{verdict.toUpperCase()}</span>;
+  return (
+    <span
+      aria-label={`最近判定 ${verdict.toUpperCase()}`}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 5,
+        marginLeft: 6,
+        color: palette.color,
+        fontWeight: 600,
+      }}
+    >
+      <span
+        aria-hidden
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: "50%",
+          background: palette.background,
+          border: `1.5px solid ${palette.color}`,
+        }}
+      />
+      {verdict.toUpperCase()}
+    </span>
+  );
 }
 
 export function CreateProjectDialog({
@@ -148,6 +194,7 @@ export function CreateProjectDialog({
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { message } = App.useApp();
 
   async function create() {
     if (!name.trim()) {
@@ -159,6 +206,7 @@ export function CreateProjectDialog({
     try {
       const project = await apiPost<{ id: string }>("/api/projects", { name: name.trim() });
       setName("");
+      message.success("项目已创建");
       onCreated(project.id);
     } catch (exc) {
       const detail = (exc as { detail?: string })?.detail;
