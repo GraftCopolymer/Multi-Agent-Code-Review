@@ -1,9 +1,58 @@
-import { Alert, Button, Empty, Input, Select, Skeleton } from "antd";
-import { useState } from "react";
+import { Alert, Button, Empty, Input, Select, Skeleton, Tooltip } from "antd";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import type { SelectProps } from "antd";
 import type { TaskViewItem } from "../../api/types";
 import { TaskRow } from "./TaskRow";
 import "./TaskFeed.css";
+
+/**
+ * 选中值过长被省略的 Select：hover 立即显示完整文本（mouseEnterDelay=0）。
+ * Tooltip 挂在整个 Select 上（内部 input 会拦截 labelRender 元素的鼠标事件）；
+ * 截断判定挂在 labelRender 的文本 span 上，随尺寸变化持续重测。
+ */
+export function EllipsisSelect({
+  options,
+  value,
+  ...rest
+}: SelectProps & { options: { value: string; label: string }[] }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+  const measure = useCallback(() => {
+    const el = textRef.current;
+    if (el) setTruncated(el.scrollWidth > el.clientWidth);
+  }, []);
+  useEffect(() => {
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (textRef.current) observer.observe(textRef.current);
+    return () => observer.disconnect();
+  }, [measure, value]);
+  const fullText = String(
+    options?.find((option) => option.value === value)?.label ?? value ?? "",
+  );
+  return (
+    <Tooltip
+      title={truncated ? fullText : null}
+      mouseEnterDelay={0}
+      placement="top"
+    >
+      {/* Select 不转发鼠标事件给 Tooltip，需包一层可接收事件的 span */}
+      <span className="select-ellipsis-wrap">
+        <Select
+          labelRender={({ label: text }) => (
+            <span className="select-label-ellipsis" ref={textRef}>
+              {String(text ?? "")}
+            </span>
+          )}
+          {...rest}
+          value={value}
+          options={options}
+        />
+      </span>
+    </Tooltip>
+  );
+}
 
 export function FilterSelect({
   label,
@@ -19,7 +68,7 @@ export function FilterSelect({
   return (
     <label className="filter-select">
       <span className="filter-select-label">{label}</span>
-      <Select
+      <EllipsisSelect
         size="small"
         aria-label={label}
         value={value}
