@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -86,7 +86,12 @@ describe("HomePage", () => {
     renderHome();
     await screen.findByText(/该范围内没有评审任务/);
 
-    await userEvent.click(screen.getByText("三天内"));
+    // 筛选器为下拉选择框：打开"时间"选择器并选择"三天内"
+    const user = userEvent.setup();
+    const timeFilter = screen.getByText("时间").closest("label");
+    expect(timeFilter).not.toBeNull();
+    await user.click(within(timeFilter as HTMLElement).getByRole("combobox"));
+    await user.click(await screen.findByText("三天内"));
 
     await waitFor(() => {
       expect(apiGet).toHaveBeenLastCalledWith(
