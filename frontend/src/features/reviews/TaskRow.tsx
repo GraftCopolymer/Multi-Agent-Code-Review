@@ -46,6 +46,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
 
   return (
     <div
+      className="task-row"
       style={{
         display: "flex",
         alignItems: "center",
@@ -91,7 +92,7 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
       </div>
       {item.progress && running && (
         <div style={{ width: 120, textAlign: "right" }}>
-          <div style={{ fontSize: 11.5, color: antdToken.colorTextSecondary }}>
+          <div style={{ fontSize: 12, color: antdToken.colorTextSecondary }}>
             {item.progress.done} / {item.progress.total} Agent 已完成
           </div>
           <div style={{ height: 4, background: antdToken.colorBorderSecondary, borderRadius: 999, marginTop: 3 }}>

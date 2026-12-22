@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { TaskViewItem } from "../../api/types";
 import { TaskRow } from "./TaskRow";
+import "./TaskFeed.css";
 
 export function FilterPills({
   label,
@@ -51,7 +52,7 @@ export function SearchBox({
       onChange={(event) => setDraft(event.target.value)}
       onPressEnter={() => onChange(draft)}
       onBlur={() => onChange(draft)}
-      style={{ marginLeft: "auto", width: 220 }}
+      style={{ marginLeft: "auto", width: 240 }}
       allowClear
     />
   );

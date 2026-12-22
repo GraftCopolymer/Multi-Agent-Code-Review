@@ -35,6 +35,9 @@ export function QuickReviewPage() {
 
   return (
     <div>
+      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
+        快速评审
+      </Typography.Text>
       <div
         style={{
           border: "2px dashed var(--cobalt, #2C4FC4)",
@@ -44,8 +47,8 @@ export function QuickReviewPage() {
           marginBottom: 16,
         }}
       >
-        <Typography.Text strong style={{ fontSize: 15 }}>
-          ⚡ 发起一次快速评审
+        <Typography.Text strong style={{ fontSize: 14 }}>
+          发起一次快速评审
         </Typography.Text>
         <div style={{ color: token.colorTextSecondary, fontSize: 12.5, marginTop: 4 }}>
           粘贴代码片段或上传文件，结果仅自己可见

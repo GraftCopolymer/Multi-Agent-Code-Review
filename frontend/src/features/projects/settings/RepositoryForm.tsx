@@ -73,7 +73,7 @@ export function RepositoryForm({
   }
 
   return (
-    <div style={{ maxWidth: 480 }}>
+    <div style={{ maxWidth: 560 }}>
       <Typography.Paragraph>
         {linkedRepository
           ? `已关联：${linkedRepository.owner}/${linkedRepository.repo}`

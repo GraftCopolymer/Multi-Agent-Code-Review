@@ -1,0 +1,7 @@
+/* 账目行（ledger）交互态：悬停提示可点击区域，颜色极淡不抢判定色（设计文档 §6） */
+.task-row {
+  transition: background-color var(--motion-fast, 150ms) ease;
+}
+.task-row:hover {
+  background: var(--hover-tint);
+}

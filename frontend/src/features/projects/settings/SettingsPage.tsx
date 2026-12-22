@@ -64,6 +64,9 @@ function SettingsBody({ projectId }: { projectId: string }) {
 
   return (
     <div>
+      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
+        设置
+      </Typography.Text>
       {project.role === "member" && (
         <Typography.Paragraph>
           <Typography.Text type="secondary">

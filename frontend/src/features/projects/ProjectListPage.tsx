@@ -52,6 +52,9 @@ export function ProjectListPage() {
 
   return (
     <div>
+      <Typography.Text style={{ fontSize: 18, fontWeight: 650, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
+        项目
+      </Typography.Text>
       <Space wrap style={{ marginBottom: 14 }}>
         <Button
           type={scope === "joined" ? "primary" : "text"}

@@ -30,6 +30,7 @@ export const lightTokens: Palette = {
     "--red-bg": "#FBECEA",
     "--code-bg": "#F0F2F5",
     "--code-text": "#1C2430",
+    "--hover-tint": "rgba(28, 36, 48, 0.04)",
   },
   antd: {
     colorPrimary: "#2C4FC4",
@@ -68,6 +69,7 @@ export const darkTokens: Palette = {
     "--code-bg": "#10141A",
     "--code-text": "#C4CDD8",
     "--code-line": "#566070",
+    "--hover-tint": "rgba(227, 231, 238, 0.05)",
   },
   antd: {
     colorPrimary: "#7C93F0",
