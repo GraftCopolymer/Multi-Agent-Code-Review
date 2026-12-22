@@ -1,6 +1,4 @@
-import { useSearchParams } from "react-router-dom";
-import { Space } from "antd";
-import { Link } from "react-router-dom";
+import { useSearchParams, Link } from "react-router-dom";
 import { TaskFeed, FilterPills, TaskListPagination } from "../reviews/TaskFeed";
 import { useTasks, type TaskFeedParams } from "../reviews/useTasks";
 
@@ -23,7 +21,12 @@ const VERDICT_OPTIONS = [
 ];
 const LIMIT = 50;
 
-/** 主页：最近评审任务聚合流（含快速评审），三组筛选 + 分页，状态全部在 URL。默认展示全部时间。 */
+/** 入场交错动效：按序号延迟（CSS 变量 --stagger-i） */
+function stagger(index: number) {
+  return { ["--stagger-i"]: index } as React.CSSProperties;
+}
+
+/** 主页：评审工作台仪表盘 —— 问候区 + KPI 概览 + 筛选 + 任务流。状态全部在 URL。默认展示全部时间。 */
 export function HomePage() {
   const [params, setParams] = useSearchParams();
   const range = params.get("range") ?? "all";
@@ -41,6 +44,19 @@ export function HomePage() {
   };
   const { data, isFetching, isError, refetch } = useTasks(feedParams);
 
+  // KPI 只统计 useTasks 真实加载的数据，不做假总量
+  const items = data?.items ?? [];
+  const runningCount = items.filter(
+    (item) =>
+      item.state === "running" ||
+      item.state === "queued" ||
+      item.state === "cancelling",
+  ).length;
+  const greenCount = items.filter((item) => item.conclusion === "green").length;
+  const nonGreenCount = items.filter(
+    (item) => item.conclusion === "yellow" || item.conclusion === "red",
+  ).length;
+
   function patch(next: Record<string, string>) {
     const search = new URLSearchParams(params);
     for (const [key, value] of Object.entries(next)) {
@@ -54,14 +70,37 @@ export function HomePage() {
   }
 
   return (
-    <div className="home-page">
-      <header className="page-hero">
-        <div>
-          <h1 className="page-heading">评审工作台</h1>
-          <p className="page-description">查看近期评审动态，按时间、状态和结论筛选任务。</p>
+    <div className="page">
+      <section
+        className="panel panel--hero panel--pad stagger"
+        style={stagger(0)}
+      >
+        <h1 className="page-title">评审工作台</h1>
+        <p className="page-sub">查看近期评审动态，按时间、状态和结论筛选任务。</p>
+      </section>
+      <div className="kpi-strip stagger" style={stagger(1)}>
+        <div className="kpi">
+          <div className="kpi-label">评审任务总数</div>
+          <div className="kpi-value">{data?.total ?? 0}</div>
+          <div className="kpi-hint">按当前筛选结果口径</div>
         </div>
-      </header>
-      <Space wrap className="page-toolbar" style={{ marginBottom: 14 }}>
+        <div className="kpi kpi--amber">
+          <div className="kpi-label">进行中 / 排队</div>
+          <div className="kpi-value">{runningCount}</div>
+          <div className="kpi-hint">按本页列表统计</div>
+        </div>
+        <div className="kpi kpi--green">
+          <div className="kpi-label">本页 GREEN 结论</div>
+          <div className="kpi-value">{greenCount}</div>
+          <div className="kpi-hint">按本页列表统计</div>
+        </div>
+        <div className="kpi kpi--violet">
+          <div className="kpi-label">本页非 GREEN 结论</div>
+          <div className="kpi-value">{nonGreenCount}</div>
+          <div className="kpi-hint">按本页列表统计</div>
+        </div>
+      </div>
+      <div className="page-toolbar stagger" style={stagger(2)}>
         <FilterPills
           label="时间"
           options={RANGE_OPTIONS}
@@ -80,30 +119,32 @@ export function HomePage() {
           value={verdict}
           onChange={(value) => patch({ verdict: value, offset: "0" })}
         />
-      </Space>
-      <TaskFeed
-        items={data?.items ?? []}
-        loading={isFetching}
-        error={isError}
-        onRetry={() => void refetch()}
-        emptyHint={
-          <div style={{ padding: "16px 0" }}>
-            <div>该范围内没有评审任务</div>
-            <div style={{ marginTop: 10, display: "flex", gap: 8, justifyContent: "center" }}>
-              <Link to="/projects">进入项目</Link>
-              <Link to="/quick-reviews?new=1">发起一次快速评审</Link>
+      </div>
+      <div className="stagger" style={stagger(3)}>
+        <TaskFeed
+          items={items}
+          loading={isFetching}
+          error={isError}
+          onRetry={() => void refetch()}
+          emptyHint={
+            <div style={{ padding: "16px 0" }}>
+              <div>该范围内没有评审任务</div>
+              <div style={{ marginTop: 10, display: "flex", gap: 8, justifyContent: "center" }}>
+                <Link to="/projects">进入项目</Link>
+                <Link to="/quick-reviews?new=1">发起一次快速评审</Link>
+              </div>
             </div>
-          </div>
-        }
-        pagination={
-          <TaskListPagination
-            total={data?.total ?? 0}
-            limit={limit}
-            offset={offset}
-            onPage={(value) => patch({ offset: String(value) })}
-          />
-        }
-      />
+          }
+          pagination={
+            <TaskListPagination
+              total={data?.total ?? 0}
+              limit={limit}
+              offset={offset}
+              onPage={(value) => patch({ offset: String(value) })}
+            />
+          }
+        />
+      </div>
     </div>
   );
 }

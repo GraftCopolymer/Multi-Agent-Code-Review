@@ -2,6 +2,7 @@ import "./ResultPage.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, Drawer, Spin, Tag, Typography } from "antd";
 import { useState } from "react";
+import type { CSSProperties } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { apiGet, ApiError, apiText } from "../../api/client";
 import type {
@@ -134,7 +135,11 @@ export function ResultPage() {
   }
 
   if (resultQuery.isPending)
-    return <Spin tip="正在读取报告…" style={{ display: "block", margin: "60px auto" }} />;
+    return (
+      <div className="review-loading">
+        <Spin tip="正在读取报告…" />
+      </div>
+    );
   if (resultQuery.isError || !result) {
     const error = resultQuery.error as ApiError;
     return (
@@ -159,13 +164,16 @@ export function ResultPage() {
     result.arbitration.map((decision) => [decision.id, decision]),
   );
   return (
-    <main className="review-report">
-      <header className="review-report-header page-hero">
+    <main className="page review-report">
+      <header
+        className="panel panel--hero panel--pad review-report-header stagger"
+        style={{ ["--stagger-i"]: 0 } as CSSProperties}
+      >
         <VerdictSeal key={id} verdict={result.conclusion.verdict} />
         <div className="review-report-heading">
-          <Typography.Title level={4} className="page-heading" style={{ marginTop: 0 }}>
+          <h1 className="page-title">
             {taskQuery.data ? taskDisplayTitle(taskQuery.data) : "评审报告"}
-          </Typography.Title>
+          </h1>
           <div className="review-report-meta">
             <code>评审版本 {result.version}</code>
             {taskQuery.data?.trigger && (
@@ -184,7 +192,7 @@ export function ResultPage() {
             </span>
             <span>热更新：{result.reloads.length} 次</span>
           </div>
-          <p>{result.conclusion.rationale}</p>
+          <p className="review-report-rationale">{result.conclusion.rationale}</p>
           <div className="review-report-actions">
             <Button
               type="primary"
@@ -217,20 +225,27 @@ export function ResultPage() {
       </header>
 
       <AgentStrip result={result} />
-      <div className="review-report-columns">
-        <Card className="page-surface" title={`最终问题（${result.final_findings.length}）`}>
+      <div
+        className="review-report-columns stagger"
+        style={{ ["--stagger-i"]: 1 } as CSSProperties}
+      >
+        <Card className="panel" title={`最终问题（${result.final_findings.length}）`}>
           {result.final_findings.length === 0 && (
             <Typography.Text type="secondary">
               未发现需要处理的问题。
             </Typography.Text>
           )}
-          {result.final_findings.map((finding) => {
+          {result.final_findings.map((finding, index) => {
             const agents = sourceAgents(finding, sourceMap);
             const decisions = finding.decision_ids.flatMap(
               (id) => decisionMap.get(id) ?? [],
             );
             return (
-              <article className="review-finding" key={finding.id}>
+              <article
+                className="review-finding stagger"
+                key={finding.id}
+                style={{ ["--stagger-i"]: index } as CSSProperties}
+              >
                 <div className="review-finding-title">
                   <span
                     className={`review-severity review-severity-${finding.severity}`}
@@ -272,7 +287,7 @@ export function ResultPage() {
           })}
         </Card>
         <div className="review-report-secondary">
-          <Card className="page-surface" title="代码定位">
+          <Card className="panel" title="代码定位">
             <CodePanel
               taskId={id}
               snapshots={snapshots}
@@ -284,7 +299,7 @@ export function ResultPage() {
               }
             />
           </Card>
-          <Card className="page-surface" title="来源与仲裁">
+          <Card className="panel" title="来源与仲裁">
             <EvidenceRail
               result={result}
               expanded={(searchParams.get("evidence") ?? "")

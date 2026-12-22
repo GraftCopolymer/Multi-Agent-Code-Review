@@ -62,21 +62,14 @@ export function GeneralForm({
     }
   }
   return (
-    <div style={{ maxWidth: 560 }}>
+    <div style={{ maxWidth: "clamp(560px, 100%, 640px)" }}>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 18 }}>
         四个 Agent 会分别从安全、逻辑与边界、性能、规范符合度四个维度独立评审代码。关闭某个开关后，该 Agent 不会参与本项目评审。
       </Typography.Paragraph>
       {AGENTS_LIST.map((key) => (
-        <div
-          key={key}
-          style={{
-            marginBottom: 18,
-            paddingBottom: 14,
-            borderBottom: "1px solid var(--hairline)",
-          }}
-        >
+        <section className="section" key={key}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Typography.Text strong>{AGENT_LABELS[key]}</Typography.Text>
+            <span className="section-title">{AGENT_LABELS[key]}</span>
             <Switch
               aria-label={`${AGENT_LABELS[key]} 开关`}
               checked={enabled.includes(key)}
@@ -88,10 +81,7 @@ export function GeneralForm({
               disabled={project.role === "member"}
             />
           </div>
-          <Typography.Paragraph
-            type="secondary"
-            style={{ margin: "6px 0 10px", fontSize: 12.5 }}
-          >
+          <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12.5 }}>
             {AGENT_DESCRIPTIONS[key]}
           </Typography.Paragraph>
           <Input.TextArea
@@ -104,39 +94,42 @@ export function GeneralForm({
             }
             disabled={project.role === "member"}
           />
-        </div>
+        </section>
       ))}
-      <Typography.Text strong>仲裁提示词</Typography.Text>
-      <Input.TextArea
-        aria-label="仲裁提示词"
-        rows={3}
-        style={{ marginTop: 8 }}
-        value={arbitration}
-        onChange={(e) => setArbitration(e.target.value)}
-        disabled={project.role === "member"}
-      />
-      <Typography.Paragraph>
-        使用仓库上下文
-        <Switch
-          checked={useRepo}
-          onChange={setUseRepo}
-          style={{ marginLeft: 10 }}
+      <section className="section">
+        <span className="section-title">仲裁提示词</span>
+        <Input.TextArea
+          aria-label="仲裁提示词"
+          rows={3}
+          value={arbitration}
+          onChange={(e) => setArbitration(e.target.value)}
           disabled={project.role === "member"}
         />
-      </Typography.Paragraph>
-      <Button
-        type="primary"
-        loading={saving}
-        onClick={() => void save()}
-        disabled={project.role === "member"}
-      >
-        保存配置
-      </Button>
-      {saved && <Typography.Text type="success">已保存</Typography.Text>}
-      {error && <Alert type="error" title={error} />}
-      {project.role === "member" && (
-        <Typography.Text type="secondary">成员角色只读</Typography.Text>
-      )}
+        <Typography.Paragraph style={{ margin: 0 }}>
+          使用仓库上下文
+          <Switch
+            checked={useRepo}
+            onChange={setUseRepo}
+            style={{ marginLeft: 10 }}
+            disabled={project.role === "member"}
+          />
+        </Typography.Paragraph>
+      </section>
+      <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <Button
+          type="primary"
+          loading={saving}
+          onClick={() => void save()}
+          disabled={project.role === "member"}
+        >
+          保存配置
+        </Button>
+        {saved && <Typography.Text type="success">已保存</Typography.Text>}
+        {project.role === "member" && (
+          <Typography.Text type="secondary">成员角色只读</Typography.Text>
+        )}
+      </div>
+      {error && <Alert type="error" title={error} style={{ marginTop: 10 }} />}
     </div>
   );
 }

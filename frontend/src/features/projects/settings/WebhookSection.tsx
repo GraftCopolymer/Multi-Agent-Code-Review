@@ -89,7 +89,7 @@ export function WebhookSection({
   }
 
   return (
-    <div style={{ maxWidth: 560 }}>
+    <div style={{ maxWidth: "clamp(560px, 100%, 640px)" }}>
       {(info.isPending || deliveries.isPending) && (
         <div role="status" aria-label="正在加载 Webhook 信息">
           <Skeleton active title={{ width: "30%" }} paragraph={{ rows: 3, width: ["75%", "60%", "45%"] }} />
@@ -101,7 +101,7 @@ export function WebhookSection({
           title={info.error?.message || deliveries.error?.message}
         />
       )}
-      <Card size="small" style={{ marginBottom: 12 }}>
+      <Card size="small" style={{ marginBottom: 14 }}>
         <Typography.Text>
           Webhook {info.data?.enabled ? "已启用" : "未启用"}
           {info.data && (
@@ -174,12 +174,13 @@ export function WebhookSection({
         )}
       </Card>
 
-      <Card title="投递记录" size="small">
+      <section className="section">
+        <span className="section-title">投递记录</span>
         {(deliveries.data ?? []).length === 0 ? (
           <Typography.Text type="secondary">尚无投递</Typography.Text>
         ) : (
           (deliveries.data ?? []).map((delivery) => (
-            <div key={delivery.id} style={{ marginBottom: 6 }}>
+            <div key={delivery.id}>
               <Typography.Text>
                 PR #{delivery.pr_number} · {delivery.head_sha.slice(0, 8)} ·{" "}
                 {delivery.action}
@@ -200,7 +201,7 @@ export function WebhookSection({
             </div>
           ))
         )}
-      </Card>
+      </section>
     </div>
   );
 }

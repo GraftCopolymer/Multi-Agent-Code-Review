@@ -1,5 +1,6 @@
 import { Button, Drawer, Empty, Input, Typography, Upload, theme } from "antd";
 import { useState } from "react";
+import type { CSSProperties } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet, apiPost } from "../../api/client";
 import type { AgentPromptInfo, TaskOut } from "../../api/types";
@@ -10,6 +11,9 @@ import { TaskListPagination } from "../reviews/TaskFeed";
 /** 快速评审菜单：发起入口（抽屉）+ 个人历史，一页完成全流程。 */
 export function QuickReviewPage() {
   const { token } = theme.useToken();
+  /** 入场交错动效索引（配合 index.css 的 .stagger 契约） */
+  const stagger = (index: number): CSSProperties =>
+    ({ ["--stagger-i" as never]: index }) as CSSProperties;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const open = params.get("new") === "1";
@@ -34,18 +38,18 @@ export function QuickReviewPage() {
   }
 
   return (
-    <div className="quick-review-page">
-      <Typography.Text className="page-heading" style={{ fontSize: 18, fontWeight: 700, lineHeight: "27px", marginTop: 0, marginBottom: 14 }}>
-        快速评审
-      </Typography.Text>
+    <div className="page quick-review-page">
+      <header className="page-head stagger" style={stagger(0)}>
+        <div>
+          <h1 className="page-title">快速评审</h1>
+        </div>
+      </header>
       <div
-        className="page-hero quick-review-hero"
+        className="panel panel--hero quick-review-hero stagger"
         style={{
-          border: "1px solid var(--hero-border)",
-          borderRadius: 22,
-          padding: "24px 20px",
+          ...stagger(1),
+          padding: "clamp(20px, 3vw, 28px) 20px",
           textAlign: "center",
-          marginBottom: 20,
         }}
       >
         <Typography.Text strong style={{ fontSize: 14 }}>
@@ -63,51 +67,53 @@ export function QuickReviewPage() {
         </Button>
       </div>
 
-      <Typography.Text strong className="quick-review-history-title">我的快速评审历史</Typography.Text>
-      <div className="page-surface quick-review-history" style={{ marginTop: 10 }}>
-        <div className="task-feed-surface" style={{ overflow: "hidden" }}>
-          {(data?.items ?? []).length === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                <span style={{ color: token.colorTextSecondary }}>
-                  还没有快速评审——点击上方按钮发起第一份
-                </span>
-              }
-              style={{ padding: "16px 0" }}
-            />
-          ) : (
-            (data?.items ?? []).map((item) => (
-              <TaskRow
-                key={item.task_id}
-                item={{
-                  task_id: item.task_id,
-                  project_id: null,
-                  project_name: null,
-                  is_quick: true,
-                  trigger: item.trigger,
-                  source: item.source,
-                  target_kind: item.target_kind,
-                  target_object_key: item.target_object_key,
-                  target_version: item.target_version,
-                  state: item.state,
-                  conclusion: item.conclusion,
-                  created_at: item.created_at,
-                  started_at: item.started_at,
-                  ended_at: item.ended_at,
-                  progress: null,
-                }}
+      <section className="section stagger" style={stagger(2)}>
+        <div className="section-title">我的快速评审历史</div>
+        <div className="panel panel--pad quick-review-history">
+          <div className="task-feed-surface" style={{ overflow: "hidden" }}>
+            {(data?.items ?? []).length === 0 ? (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  <span style={{ color: token.colorTextSecondary }}>
+                    还没有快速评审——点击上方按钮发起第一份
+                  </span>
+                }
+                style={{ padding: "16px 0" }}
               />
-            ))
-          )}
+            ) : (
+              (data?.items ?? []).map((item) => (
+                <TaskRow
+                  key={item.task_id}
+                  item={{
+                    task_id: item.task_id,
+                    project_id: null,
+                    project_name: null,
+                    is_quick: true,
+                    trigger: item.trigger,
+                    source: item.source,
+                    target_kind: item.target_kind,
+                    target_object_key: item.target_object_key,
+                    target_version: item.target_version,
+                    state: item.state,
+                    conclusion: item.conclusion,
+                    created_at: item.created_at,
+                    started_at: item.started_at,
+                    ended_at: item.ended_at,
+                    progress: null,
+                  }}
+                />
+              ))
+            )}
+          </div>
+          <TaskListPagination
+            total={data?.total ?? 0}
+            limit={limit}
+            offset={offset}
+            onPage={(value) => patch({ offset: value > 0 ? String(value) : undefined })}
+          />
         </div>
-        <TaskListPagination
-          total={data?.total ?? 0}
-          limit={limit}
-          offset={offset}
-          onPage={(value) => patch({ offset: value > 0 ? String(value) : undefined })}
-        />
-      </div>
+      </section>
 
       <QuickReviewDrawer
         open={open}

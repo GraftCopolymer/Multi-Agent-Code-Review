@@ -121,41 +121,41 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         ];
 
   return (
-    <Layout className="app-shell" hasSider>
+    <Layout className="shell" hasSider>
       <Layout.Sider
-        className="app-shell-sidebar"
-        classNames={{ body: "app-shell-sidebar-body" }}
+        className="shell-sidebar"
+        classNames={{ body: "shell-sidebar-body" }}
         collapsible
         collapsed={collapsed}
         trigger={null}
         theme="light"
-        width={224}
+        width={232}
         collapsedWidth={56}
         breakpoint="lg"
         onBreakpoint={(broken) => setCollapsed(broken)}
       >
         <div
-          className={`app-shell-brand${collapsed ? " app-shell-brand--collapsed" : ""}`}
+          className={`shell-brand${collapsed ? " shell-brand--collapsed" : ""}`}
         >
           {!collapsed && (
-            <span className="app-shell-brand-label">
+            <span className="shell-brand-label">
               <img src="/favicon.svg" alt="" width={30} height={30} />
               评审台
             </span>
           )}
           <Button
-            className="app-shell-sidebar-toggle"
+            className="shell-sidebar-toggle"
             type="text"
             aria-label="折叠侧边栏"
             aria-expanded={!collapsed}
-            aria-controls="app-shell-navigation"
+            aria-controls="shell-navigation"
             icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
             onClick={toggleCollapsed}
           />
         </div>
         <Menu
-          id="app-shell-navigation"
-          className="app-shell-menu"
+          id="shell-navigation"
+          className="shell-nav"
           mode="inline"
           inlineCollapsed={collapsed}
           selectedKeys={[
@@ -180,44 +180,41 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
           }))}
         />
         <div
-          className={`app-shell-sidebar-user${collapsed ? " app-shell-sidebar-user--collapsed" : ""}`}
+          className={`shell-user${collapsed ? " shell-user--collapsed" : ""}`}
         >
           <Avatar
-            className="app-shell-avatar"
+            className="shell-avatar"
             size="small"
             icon={<UserOutlined />}
             aria-hidden="true"
           />
           {!collapsed && (
-            <span className="app-shell-user-name">{me?.username}</span>
+            <span className="shell-user-name">{me?.username}</span>
           )}
         </div>
       </Layout.Sider>
-      <Layout className="app-shell-main">
-        <Layout.Header className="app-shell-header">
-          <div className="app-shell-breadcrumb">
+      <Layout className="shell-main">
+        <Layout.Header className="shell-header">
+          <div className="shell-crumbs">
             {crumbs.map((crumb, index) => {
               const isLast = index === crumbs.length - 1;
               return (
-                <span
-                  className="app-shell-crumb"
-                  key={`${crumb.label}-${index}`}
-                >
+                <span className="shell-crumb" key={`${crumb.label}-${index}`}>
                   {index > 0 && (
                     <span
-                      className="app-shell-crumb-divider"
+                      className="shell-crumb-divider"
                       aria-hidden="true"
                     >
                       /
                     </span>
                   )}
                   {crumb.to && !isLast ? (
-                    <Link to={crumb.to} className="app-shell-crumb-link">
+                    <Link to={crumb.to} className="shell-crumb-link">
                       {crumb.label}
                     </Link>
                   ) : (
                     <span
-                      className="app-shell-crumb-current"
+                      className="shell-crumb-current"
                       aria-current="page"
                     >
                       {crumb.label}
@@ -227,7 +224,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
               );
             })}
           </div>
-          <div className="app-shell-header-actions">
+          <div className="shell-actions">
             <ThemeSwitcher theme={theme} setTheme={setTheme} />
             <Dropdown
               trigger={["click"]}
@@ -244,24 +241,24 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
               }}
             >
               <button
-                className="app-shell-user-trigger"
+                className="shell-user-trigger"
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={userMenuOpen}
                 aria-label={me?.username || "用户菜单"}
               >
                 <Avatar
-                  className="app-shell-avatar"
+                  className="shell-avatar"
                   size="small"
                   icon={<UserOutlined />}
                   aria-hidden="true"
                 />
-                <span className="app-shell-user-name">{me?.username}</span>
+                <span className="shell-user-name">{me?.username}</span>
               </button>
             </Dropdown>
           </div>
         </Layout.Header>
-        <Layout.Content className="app-shell-content">
+        <Layout.Content className="shell-content">
           <Outlet />
           {children}
         </Layout.Content>

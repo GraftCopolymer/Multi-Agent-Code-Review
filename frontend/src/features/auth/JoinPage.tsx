@@ -52,11 +52,9 @@ export function JoinPage() {
   const loginUrl = `/login?next=${encodeURIComponent(`/join?token=${token ?? ""}`)}`;
 
   return (
-    <main className="auth-page">
+    <main className="auth">
       <Card className="auth-card">
-        <Typography.Title level={4} className="page-heading" style={{ marginTop: 0 }}>
-          项目邀请
-        </Typography.Title>
+        <h1 className="auth-title">项目邀请</h1>
         {!token && (
           <Typography.Text type="danger">链接缺少邀请令牌，请使用完整的邀请链接。</Typography.Text>
         )}

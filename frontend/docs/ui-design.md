@@ -121,3 +121,27 @@
 - **应用壳**：侧栏 224/56px、顶栏 64px、响应式内容 gutter；用户菜单改为原生 button 语义，品牌 favicon 作为侧栏标识。
 - **页面层级**：共享 `.page-heading`、`.page-description`、`.page-hero`、`.page-surface`、`.page-toolbar`、`.metric-card`、`.auth-card` 和 `.agent-editor` 类统一页面节奏；任务列表仍保持 ledger 行，结果页保留证据轨道和代码优先层级。
 - **约束**：不复制参考站源码、品牌或业务数据；不改变 API、路由、提交逻辑、权限和评审语义。暗色、键盘焦点、reduced-motion 与 375px 布局继续按原规范验收。
+
+## 11. 开发者 IDE 双主题（2026-12-22 全量重写）
+
+经 ui-ux-pro-max `--design-system`（variance 7 / motion 6 / density 7）对「开发者工具 / 代码评审」的验证匹配，全站视觉层从零重写；本节取代 §2–§6 的薄荷绿基线，§1 的领域语义（颜色即结论 / 证据链优先 / 代码一等内容 / 安静骨架）继续有效。
+
+### 双主题（等权重，默认跟随系统）
+- **深色（主推）**：画布 `#0F172A`、面板 `#1B2336`、侧栏 `#111B2E`、墨 `#F8FAFC`/`#94A3B8`、边线 `#263048`/`#3B4A63`、品牌执行绿 `#22C55E`（on-brand 墨 `#0F172A`）、hero `#16203A`、代码底 `#0B1220`；判定三色重校准：`#4ADE80`/`#FBBF24`/`#F87171`
+- **浅色（冷 slate 孪生）**：画布 `#F1F5F9`、面板 `#FFFFFF`、侧栏 `#F8FAFC`、墨 `#0F172A`/`#475569`、边线 `#E2E8F0`/`#CBD5E1`、品牌 `#15803D`、hero `#F8FAFC`、代码底 `#EEF2F7`
+- 实测对比度全过 AA：浅 ink 16.3:1 / brand 5.02:1；深 ink 14.98:1 / brand 7.83:1 / 判定色 ≥5.7:1
+
+### 字体
+- Google Fonts：**IBM Plex Sans**（正文）+ **JetBrains Mono**（标题/数据/印章，`--font-heading`），中文回落 PingFang SC / Noto Sans SC；等宽栈仍只用于代码/SHA/行号
+
+### 形态
+- 圆角三档：交互件 8 / 面板 12 / hero 16；crisp 1px 边线 + 高对比中性 surface；深色以边框分层为主、阴影弱化
+
+### 动效（标准档，纯 CSS 零依赖）
+- `rise-in`（opacity+translateY 10px，320ms ease-out）+ `.stagger` 类配内联 `--stagger-i` 索引 45ms 交错入场；hover/按压 150/220ms；密集数据区禁用弹性曲线；`prefers-reduced-motion` 全局降级（含 AntD motion 开关）
+
+### 布局（App Shell 重排）
+- 侧栏 232/56 + 顶栏 56 + 内容 gutter；主页 = 问候 hero → KPI strip（只用真实加载数据并注明统计口径）→ 筛选 → 任务 ledger；项目列表 = 响应式卡片网格；执行页 = 连接线阶段时间线 + Agent KPI 卡；结果页保留判定印章 + 证据轨道记忆点；发起评审 = `.section` 三分组；设置 = `.panel--pad` 容器 + `.section` 分组
+
+### 类词汇契约
+`.shell-*` / `.page-*` / `.panel-*` / `.kpi-*` / `.auth-*` / `.section-*` / `.stagger`（定义于 `src/index.css`）；ResultPage 的 `.review-*` 域类保留命名、样式全部重写。全部 21 个页面文件消费新契约，旧薄荷类不复存在。

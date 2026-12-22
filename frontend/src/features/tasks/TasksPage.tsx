@@ -1,5 +1,6 @@
-import { Input, Select, Space } from "antd";
+import { Input, Select } from "antd";
 import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiGet } from "../../api/client";
@@ -17,6 +18,11 @@ const VERDICT_OPTIONS = [
   { value: "red", label: "RED" },
 ];
 const LIMIT = 50;
+
+/** 入场交错动效索引（配合 index.css 的 .stagger 契约） */
+function stagger(index: number): CSSProperties {
+  return { ["--stagger-i" as never]: index } as CSSProperties;
+}
 
 /** 评审任务菜单：全量任务库——完整分页、项目 / 状态 / 结论 / 关键字筛选。 */
 export function TasksPage() {
@@ -75,16 +81,18 @@ export function TasksPage() {
   }
 
   return (
-    <div className="tasks-page">
-      <header className="tasks-page-heading">
-        <h1 className="page-heading">全部任务</h1>
-        <p className="page-description">浏览并筛选所有评审任务。</p>
+    <div className="page">
+      <header className="page-head stagger" style={stagger(0)}>
+        <div>
+          <h1 className="page-title">全部任务</h1>
+          <p className="page-sub">浏览并筛选所有评审任务。</p>
+        </div>
       </header>
-      <Space wrap className="page-toolbar" style={{ marginBottom: 14 }} size={14}>
+      <div className="page-toolbar stagger" style={stagger(1)}>
         <Select
           placeholder="全部项目"
           allowClear
-          style={{ minWidth: 180 }}
+          style={{ minWidth: 180, flex: "1 1 180px", maxWidth: 260 }}
           value={projectId}
           onChange={(value) => patch({ project_id: value ?? undefined, offset: "0" })}
           options={(projects ?? []).map((project) => ({
@@ -109,25 +117,27 @@ export function TasksPage() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onPressEnter={search}
-          style={{ width: 240 }}
+          style={{ minWidth: 220, flex: "2 1 240px", maxWidth: 360 }}
           allowClear
         />
-      </Space>
-      <TaskFeed
-        items={data?.items ?? []}
-        loading={isFetching}
-        error={isError}
-        onRetry={() => void refetch()}
-        emptyHint={<div>没有匹配的评审任务。<Link to="/quick-reviews?new=1">发起快速评审</Link>或调整筛选。</div>}
-        pagination={
-          <TaskListPagination
-            total={data?.total ?? 0}
-            limit={limit}
-            offset={offset}
-            onPage={(value) => patch({ offset: String(value) })}
-          />
-        }
-      />
+      </div>
+      <div className="stagger" style={stagger(2)}>
+        <TaskFeed
+          items={data?.items ?? []}
+          loading={isFetching}
+          error={isError}
+          onRetry={() => void refetch()}
+          emptyHint={<div>没有匹配的评审任务。<Link to="/quick-reviews?new=1">发起快速评审</Link>或调整筛选。</div>}
+          pagination={
+            <TaskListPagination
+              total={data?.total ?? 0}
+              limit={limit}
+              offset={offset}
+              onPage={(value) => patch({ offset: String(value) })}
+            />
+          }
+        />
+      </div>
     </div>
   );
 }

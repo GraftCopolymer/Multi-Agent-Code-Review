@@ -122,7 +122,7 @@ export function SchedulesSection({
     }
   }
   return (
-    <div style={{ maxWidth: 680 }}>
+    <div style={{ maxWidth: "clamp(560px, 100%, 640px)" }}>
       {readOnly ? (
         <Typography.Text type="secondary">只读访问</Typography.Text>
       ) : (
@@ -139,49 +139,51 @@ export function SchedulesSection({
       {schedules.data?.length === 0 && (
         <Typography.Paragraph>尚无定时计划</Typography.Paragraph>
       )}
-      {(schedules.data ?? []).map((schedule) => (
-        <Card key={schedule.id} size="small" style={{ marginTop: 10 }}>
-          <Typography.Text strong>
-            {schedule.target.kind === "branch"
-              ? `分支 ${schedule.target.ref}`
-              : `PR ${schedule.target.ref}`}
-          </Typography.Text>
-          <Typography.Paragraph>
-            {describeCadence(schedule.cadence)}（{schedule.timezone}）
-          </Typography.Paragraph>
-          <Tag color={schedule.enabled ? "success" : "default"}>
-            {schedule.enabled ? "已启用" : "未启用"}
-          </Tag>
-          <Typography.Text>
-            下次{" "}
-            {schedule.next_due_at
-              ? new Date(schedule.next_due_at).toLocaleString("zh-CN")
-              : "—"}{" "}
-            · {schedule.follow_project_config ? "跟随项目配置" : "独立配置副本"}
-          </Typography.Text>
-          <Space style={{ display: "flex", marginTop: 8 }}>
-            {!readOnly && (
-              <>
-                <Switch
-                  aria-label="启用计划"
-                  checked={schedule.enabled}
-                  loading={busy}
-                  onChange={() => void change(schedule, false)}
-                />
-                <Button onClick={() => address("edit", schedule.id)}>
-                  编辑
-                </Button>
-                <Button danger onClick={() => address("delete", schedule.id)}>
-                  删除
-                </Button>
-              </>
-            )}
-            <Button onClick={() => address("runs", schedule.id)}>
-              执行记录
-            </Button>
-          </Space>
-        </Card>
-      ))}
+      <div className="section" style={{ marginTop: 10 }}>
+        {(schedules.data ?? []).map((schedule) => (
+          <Card key={schedule.id} size="small">
+            <Typography.Text strong>
+              {schedule.target.kind === "branch"
+                ? `分支 ${schedule.target.ref}`
+                : `PR ${schedule.target.ref}`}
+            </Typography.Text>
+            <Typography.Paragraph>
+              {describeCadence(schedule.cadence)}（{schedule.timezone}）
+            </Typography.Paragraph>
+            <Tag color={schedule.enabled ? "success" : "default"}>
+              {schedule.enabled ? "已启用" : "未启用"}
+            </Tag>
+            <Typography.Text>
+              下次{" "}
+              {schedule.next_due_at
+                ? new Date(schedule.next_due_at).toLocaleString("zh-CN")
+                : "—"}{" "}
+              · {schedule.follow_project_config ? "跟随项目配置" : "独立配置副本"}
+            </Typography.Text>
+            <Space style={{ display: "flex", marginTop: 8 }}>
+              {!readOnly && (
+                <>
+                  <Switch
+                    aria-label="启用计划"
+                    checked={schedule.enabled}
+                    loading={busy}
+                    onChange={() => void change(schedule, false)}
+                  />
+                  <Button onClick={() => address("edit", schedule.id)}>
+                    编辑
+                  </Button>
+                  <Button danger onClick={() => address("delete", schedule.id)}>
+                    删除
+                  </Button>
+                </>
+              )}
+              <Button onClick={() => address("runs", schedule.id)}>
+                执行记录
+              </Button>
+            </Space>
+          </Card>
+        ))}
+      </div>
       {!readOnly && (params.has("create") || editing) && (
         <ScheduleEditor
           key={editing?.id ?? "create"}

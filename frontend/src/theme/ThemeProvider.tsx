@@ -85,18 +85,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
               ? antdTheme.darkAlgorithm
               : antdTheme.defaultAlgorithm,
           token: { ...tokens, motion: !reduceMotion },
+          // 圆角三档：交互件 8 / 面板 12 / 浮层 16（IDE 利落感）
           components: {
-            Card: { borderRadiusLG: 16 },
-            Table: { borderRadiusLG: 14 },
+            Card: { borderRadiusLG: 12 },
+            Table: { borderRadiusLG: 12 },
             Modal: { borderRadiusLG: 16 },
             Drawer: { borderRadiusLG: 16 },
             Menu: {
               itemSelectedBg: vars["--brand-soft"],
               itemSelectedColor: vars["--brand"],
               itemHoverBg: vars["--hover-tint"],
-              itemBorderRadius: 10,
-              itemHeight: 44,
-              itemMarginInline: 6,
+              itemBorderRadius: 8,
+              itemHeight: 40,
+              itemMarginInline: 8,
               collapsedWidth: 56,
               collapsedIconSize: 18,
             },

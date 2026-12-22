@@ -158,11 +158,9 @@ export function LoginPage() {
   };
 
   return (
-    <main className="auth-page">
+    <main className="auth">
       <Card className="auth-card">
-        <Typography.Title level={4} className="page-heading" style={{ marginTop: 0 }}>
-          多 Agent 代码评审平台
-        </Typography.Title>
+        <h1 className="auth-title">多 Agent 代码评审平台</h1>
         <Tabs
           activeKey={mode}
           onChange={(key) => switchMode(key as Mode)}
@@ -175,7 +173,7 @@ export function LoginPage() {
         {error && <Typography.Text type="danger">{error}</Typography.Text>}
         {notice && <Typography.Text type="success">{notice}</Typography.Text>}
         {forms[mode]}
-        <div style={{ marginTop: 12, display: "flex", justifyContent: "space-between" }}>
+        <div className="auth-foot">
           {mode === "login" && (
             <>
               <Button type="link" size="small" onClick={() => switchMode("reset")}>

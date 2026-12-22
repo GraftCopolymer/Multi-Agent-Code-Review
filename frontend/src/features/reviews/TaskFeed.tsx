@@ -1,4 +1,4 @@
-import { Alert, Button, Empty, Input, Skeleton, theme } from "antd";
+import { Alert, Button, Empty, Input, Skeleton } from "antd";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { TaskViewItem } from "../../api/types";
@@ -16,17 +16,16 @@ export function FilterPills({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const { token } = theme.useToken();
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <span style={{ color: token.colorTextSecondary, fontSize: 12.5 }}>{label}</span>
+    <span className="feed-filter">
+      <span className="feed-filter-label">{label}</span>
       {options.map((option) => (
         <Button
           key={option.value}
           size="small"
+          className="feed-filter-pill"
           type={value === option.value ? "primary" : "text"}
           onClick={() => onChange(option.value)}
-          style={{ borderRadius: 999 }}
         >
           {option.label}
         </Button>
@@ -47,12 +46,12 @@ export function SearchBox({
   const [draft, setDraft] = useState(value);
   return (
     <Input
+      className="feed-search"
       placeholder={placeholder}
       value={draft}
       onChange={(event) => setDraft(event.target.value)}
       onPressEnter={() => onChange(draft)}
       onBlur={() => onChange(draft)}
-      style={{ marginLeft: "auto", width: 240 }}
       allowClear
     />
   );
@@ -71,15 +70,14 @@ export function TaskListPagination({
 }) {
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
-  const { token } = theme.useToken();
   // 单页容量以内：分页条没有信息价值，直接隐藏（I-14）
   if (total <= limit) return null;
   return (
-    <div style={{ textAlign: "center", padding: 10 }}>
+    <div className="feed-pagination">
       <Button size="small" disabled={page <= 1} onClick={() => onPage(offset - limit)}>
         上一页
       </Button>
-      <span style={{ margin: "0 12px", color: token.colorTextSecondary, fontSize: 12 }}>
+      <span className="feed-pagination-status">
         第 {page} / {pages} 页 · 共 {total} 条
       </span>
       <Button size="small" disabled={page >= pages} onClick={() => onPage(offset + limit)}>
@@ -91,23 +89,14 @@ export function TaskListPagination({
 
 /** 加载骨架：模拟账目行（印章块 + 标题 + 次级行），避免加载时版面跳动 */
 function TaskFeedSkeleton({ count = 3 }: { count?: number }) {
-  const { token } = theme.useToken();
   return (
     <div
-      className="page-surface task-feed-skeleton"
+      className="panel task-feed-skeleton"
       role="status"
       aria-label="正在加载评审任务"
-      style={{ padding: "2px 16px" }}
     >
       {Array.from({ length: count }, (_, index) => (
-        <div
-          key={index}
-          style={{
-            padding: "14px 0",
-            borderBottom:
-              index < count - 1 ? `1px solid ${token.colorBorderSecondary}` : undefined,
-          }}
-        >
+        <div key={index} className="task-feed-skeleton-row">
           <Skeleton
             active
             title={false}
@@ -135,7 +124,6 @@ export function TaskFeed({
   emptyHint: ReactNode;
   pagination: ReactNode;
 }) {
-  const { token } = theme.useToken();
   if (loading) {
     return <TaskFeedSkeleton />;
   }
@@ -143,11 +131,11 @@ export function TaskFeed({
   if (error && items.length === 0) {
     return (
       <Alert
+        className="task-feed-error"
         type="error"
         showIcon
         title="评审任务读取失败"
         description="可能是网络或服务暂时不可用，稍后可重试。"
-        style={{ margin: "24px 0" }}
         action={
           onRetry ? (
             <Button size="small" onClick={onRetry}>
@@ -161,17 +149,17 @@ export function TaskFeed({
   if (items.length === 0) {
     return (
       <Empty
+        className="task-feed-empty"
         image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={<span style={{ color: token.colorTextSecondary }}>{emptyHint}</span>}
-        style={{ padding: "24px 0" }}
+        description={<span className="task-feed-empty-hint">{emptyHint}</span>}
       />
     );
   }
   return (
     <div className="task-feed">
-      <div className="page-surface task-feed-surface">
-        {items.map((item) => (
-          <TaskRow key={item.task_id} item={item} />
+      <div className="panel task-feed-surface">
+        {items.map((item, index) => (
+          <TaskRow key={item.task_id} item={item} index={index} />
         ))}
       </div>
       {pagination}

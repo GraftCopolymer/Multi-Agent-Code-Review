@@ -1,4 +1,3 @@
-import { theme } from "antd";
 import { taskDisplayTitle } from "./taskDisplay";
 import { Link } from "react-router-dom";
 import type { CSSProperties } from "react";
@@ -17,9 +16,9 @@ function stampLabel(item: TaskViewItem): string | null {
   return (item.conclusion as Verdict | null)?.toUpperCase() ?? null;
 }
 
-export function TaskRow({ item }: { item: TaskViewItem }) {
+/** 账目行：判定印章（verdictStyles 三色）+ 标题 + 进度条 + 报告链接；样式集中在 TaskFeed.css。 */
+export function TaskRow({ item, index = 0 }: { item: TaskViewItem; index?: number }) {
   const { resolved } = useTheme();
-  const { token: antdToken } = theme.useToken();
   const verdict: Verdict | null =
     item.state === "completed" || item.state === "partial"
       ? (item.conclusion as Verdict | null)
@@ -29,7 +28,8 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
 
   const stamp = stampLabel(item);
   const accent = accentStyles[resolved];
-  const stampColor: Record<string, CSSProperties> = {
+  // 印章颜色走判定三色 token（亮/暗主题），版式（宽度/圆角/字距）交给 .task-stamp
+  const stampTone: Record<string, CSSProperties> = {
     GREEN: verdictColor("green", resolved),
     YELLOW: verdictColor("yellow", resolved),
     RED: verdictColor("red", resolved),
@@ -39,43 +39,31 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
       border: `1px solid ${accent.border}`,
     },
     已失败: verdictColor("red", resolved),
-    已取消: { color: antdToken.colorTextSecondary, background: "transparent", border: antdToken.colorBorder },
+    已取消: {},
   };
 
   const title = taskDisplayTitle(item);
+  const progress = item.progress;
+  const progressPct = progress
+    ? Math.round((progress.done / progress.total) * 100)
+    : 0;
 
   return (
     <div
-      className="task-row"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: "10px 12px",
-        padding: "11px 16px",
-        borderBottom: `1px solid ${antdToken.colorBorderSecondary}`,
-      }}
+      className="task-row stagger"
+      style={{ ["--stagger-i"]: index } as CSSProperties}
     >
       {stamp && (
         <span
           data-testid="verdict-stamp"
-          style={{
-            flex: "none",
-            width: 74,
-            textAlign: "center",
-            padding: "4px 0",
-            borderRadius: 6,
-            fontWeight: 650,
-            fontSize: 12.5,
-            letterSpacing: 1,
-            ...stampColor[stamp],
-          }}
+          className={`task-stamp${stamp === "已取消" ? " task-stamp--cancelled" : ""}`}
+          style={stampTone[stamp]}
         >
           {stamp}
         </span>
       )}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+      <div className="task-row-main">
+        <div className="task-row-title">
           {!item.is_quick && item.project_id && item.project_name && (
             <>
               <Link to={`/projects/${item.project_id}`}>{item.project_name}</Link>
@@ -84,36 +72,33 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
           )}
           <span>{title}</span>
         </div>
-        <div style={{ color: antdToken.colorTextSecondary, fontSize: 12, marginTop: 1 }}>
+        <div className="task-row-meta">
           {item.trigger === "webhook" ? "Webhook" : item.trigger === "scheduled" ? "定时计划" : item.is_quick ? "快速评审" : "手动触发"}
           {" · "}
           {item.created_at ? new Date(item.created_at).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" }) : ""}
         </div>
       </div>
-      {item.progress && running && (
-        <div style={{ width: 120, textAlign: "right" }}>
-          <div style={{ fontSize: 12, color: antdToken.colorTextSecondary }}>
-            {item.progress.done} / {item.progress.total} Agent 已完成
+      {progress && running && (
+        <div className="task-row-progress">
+          <div className="task-row-progress-label">
+            {progress.done} / {progress.total} Agent 已完成
           </div>
-          <div style={{ height: 4, background: antdToken.colorBorderSecondary, borderRadius: 999, marginTop: 3 }}>
+          <div className="task-row-progress-track">
             <div
-              style={{
-                height: "100%",
-                width: `${Math.round((item.progress.done / item.progress.total) * 100)}%`,
-                background: accent.color,
-              }}
+              className="task-row-progress-fill"
+              style={{ width: `${progressPct}%` }}
             />
           </div>
         </div>
       )}
       {!running && verdict && item.state === "completed" && (
-        <span style={{ color: antdToken.colorTextSecondary, fontSize: 12.5 }}>
+        <span className="task-row-verdict-copy">
           {item.conclusion === "red" ? "需要处理后合并" : item.conclusion === "yellow" ? "建议评估后合并" : "无需处理"}
         </span>
       )}
       <Link
         to={hasReport ? `/reviews/${item.task_id}` : `/reviews/${item.task_id}/execution`}
-        style={{ color: accent.color, fontSize: 12.5, whiteSpace: "nowrap" }}
+        className="task-row-link"
       >
         {hasReport ? "查看报告" : "查看进度"}
       </Link>

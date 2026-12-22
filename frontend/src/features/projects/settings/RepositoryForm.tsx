@@ -73,36 +73,40 @@ export function RepositoryForm({
   }
 
   return (
-    <div style={{ maxWidth: 560 }}>
+    <div style={{ maxWidth: "clamp(560px, 100%, 640px)" }}>
       <Typography.Paragraph>
         {linkedRepository
           ? `已关联：${linkedRepository.owner}/${linkedRepository.repo}`
           : "尚未关联仓库"}
       </Typography.Paragraph>
       {readOnly && <Typography.Text type="secondary">只读访问</Typography.Text>}
-      <Input
-        placeholder="仓库 Owner"
-        value={owner}
-        onChange={(event) => setOwner(event.target.value)}
-        style={{ marginBottom: 8 }}
-        disabled={readOnly}
-      />
-      <Input
-        placeholder="仓库名"
-        value={repo}
-        onChange={(event) => setRepo(event.target.value)}
-        style={{ marginBottom: 8 }}
-        disabled={readOnly}
-      />
-      <Input.Password
-        placeholder="访问令牌（私密仓库需要）"
-        value={token}
-        onChange={(event) => setToken(event.target.value)}
-        style={{ marginBottom: 8 }}
-        disabled={readOnly}
-      />
-      {error && <Typography.Text type="danger">{error}</Typography.Text>}
-      <div style={{ marginTop: 10 }}>
+      <section className="section" style={{ marginTop: 14 }}>
+        <span className="section-title">仓库连接</span>
+        <Input
+          placeholder="仓库 Owner"
+          value={owner}
+          onChange={(event) => setOwner(event.target.value)}
+          disabled={readOnly}
+        />
+        <Input
+          placeholder="仓库名"
+          value={repo}
+          onChange={(event) => setRepo(event.target.value)}
+          disabled={readOnly}
+        />
+        <Input.Password
+          placeholder="访问令牌（私密仓库需要）"
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+          disabled={readOnly}
+        />
+      </section>
+      {error && (
+        <Typography.Text type="danger" style={{ display: "block", marginTop: 10 }}>
+          {error}
+        </Typography.Text>
+      )}
+      <div style={{ marginTop: 10, display: "flex", gap: 10, flexWrap: "wrap" }}>
         <Button
           onClick={() => void verify()}
           loading={verifying}
@@ -112,7 +116,6 @@ export function RepositoryForm({
         </Button>
         <Button
           type="primary"
-          style={{ marginLeft: 10 }}
           loading={saving}
           onClick={() => void save()}
           disabled={readOnly || verifying || verified !== currentValues}
