@@ -1,5 +1,5 @@
-import { Button, Drawer, Empty, Input, Typography, Upload, theme } from "antd";
-import { useState } from "react";
+import { Button, Drawer, Empty, Input, Switch, Typography, Upload, theme } from "antd";
+import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet, apiPost } from "../../api/client";
@@ -135,6 +135,7 @@ function QuickReviewDrawer({
 }) {
   const [snippet, setSnippet] = useState("");
   const [prompts, setPrompts] = useState<Record<string, string>>({});
+  const [enabled, setEnabled] = useState<string[]>([]);
   const [uploadIds, setUploadIds] = useState<string[]>([]);
   const [files, setFiles] = useState<{ uid: string; name: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -145,6 +146,12 @@ function QuickReviewDrawer({
     enabled: open,
     staleTime: 5 * 60 * 1000,
   });
+  // 目录加载后默认全开（不写 URL/不持久化，快速评审的一次性配置）
+  useEffect(() => {
+    if (agents.length && enabled.length === 0) {
+      setEnabled(agents.map((agent) => agent.key));
+    }
+  }, [agents, enabled.length]);
 
   async function submit() {
     if (submitting) return;
@@ -159,10 +166,15 @@ function QuickReviewDrawer({
       const payload: Record<string, unknown> = {};
       if (snippet.trim()) payload.snippet = snippet;
       if (uploadIds.length > 0) payload.upload_ids = uploadIds;
+      // 全开 = 后端默认，不传字段；关闭了部分才下发子集
+      if (agents.length > 0 && enabled.length < agents.length) {
+        payload.enabled_agents = enabled;
+      }
       const defaults = new Map(agents.map((agent) => [agent.key, agent.default_prompt]));
       const overrides = Object.fromEntries(
         Object.entries(prompts).filter(
-          ([key, value]) => value.trim() && value !== defaults.get(key),
+          ([key, value]) =>
+            enabled.includes(key) && value.trim() && value !== defaults.get(key),
         ),
       );
       if (Object.keys(overrides).length) payload.prompt_overrides = overrides;
@@ -228,34 +240,53 @@ function QuickReviewDrawer({
       </Upload>
       <details className="agent-editor" style={{ marginTop: 16 }}>
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-          本次 Agent 提示词覆盖（可选）
+          本次 Agent 开关与提示词覆盖（可选）
         </summary>
         <Typography.Paragraph type="secondary" style={{ margin: "8px 0 14px" }}>
-          四个 Agent 会分别独立检查安全、逻辑与边界、性能、规范符合度；这里的提示词只覆盖本次快速评审。
+          四个 Agent 会分别独立检查安全、逻辑与边界、性能、规范符合度；用开关选择本次参与评审的
+          Agent，提示词只覆盖本次快速评审。
         </Typography.Paragraph>
         <div style={{ display: "grid", gap: 18 }}>
-          {agents.map((agent) => (
-            <div key={agent.key}>
-              <Typography.Text strong>{agent.label} Agent</Typography.Text>
-              <Typography.Paragraph
-                type="secondary"
-                style={{ margin: "4px 0 8px", fontSize: 12.5 }}
-              >
-                {agent.description}
-              </Typography.Paragraph>
-              <Input.TextArea
-                aria-label={`${agent.label} 临时提示词`}
-                rows={4}
-                value={prompts[agent.key] ?? agent.default_prompt}
-                onChange={(event) =>
-                  setPrompts((current) => ({
-                    ...current,
-                    [agent.key]: event.target.value,
-                  }))
-                }
-              />
-            </div>
-          ))}
+          {agents.map((agent) => {
+            const on = enabled.includes(agent.key);
+            return (
+              <div key={agent.key}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <Switch
+                    aria-label={`${agent.label} 开关`}
+                    checked={on}
+                    onChange={(checked) =>
+                      setEnabled((current) =>
+                        checked
+                          ? [...current, agent.key]
+                          : current.filter((key) => key !== agent.key),
+                      )
+                    }
+                  />
+                  <Typography.Text strong>{agent.label} Agent</Typography.Text>
+                </div>
+                <Typography.Paragraph
+                  type="secondary"
+                  style={{ margin: "4px 0 8px", fontSize: 12.5 }}
+                >
+                  {agent.description}
+                </Typography.Paragraph>
+                {on && (
+                  <Input.TextArea
+                    aria-label={`${agent.label} 临时提示词`}
+                    rows={4}
+                    value={prompts[agent.key] ?? agent.default_prompt}
+                    onChange={(event) =>
+                      setPrompts((current) => ({
+                        ...current,
+                        [agent.key]: event.target.value,
+                      }))
+                    }
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
       </details>
       {error && (

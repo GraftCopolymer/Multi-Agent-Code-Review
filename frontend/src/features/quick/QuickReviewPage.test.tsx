@@ -143,7 +143,7 @@ describe("QuickReviewPage", () => {
     });
     renderAt("/quick-reviews?new=1");
     await screen.findByRole("textbox", { name: "安全 临时提示词" });
-    expect(screen.getByText("四个 Agent 会分别独立检查安全、逻辑与边界、性能、规范符合度；这里的提示词只覆盖本次快速评审。"))
+    expect(screen.getByText("四个 Agent 会分别独立检查安全、逻辑与边界、性能、规范符合度；用开关选择本次参与评审的 Agent，提示词只覆盖本次快速评审。"))
       .toBeInTheDocument();
     expect(screen.getByText("检查注入和权限问题。")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "安全 临时提示词" })).toHaveValue(
@@ -156,13 +156,37 @@ describe("QuickReviewPage", () => {
     const user = userEvent.setup();
     renderAt("/quick-reviews?new=1");
     await user.type(await screen.findByPlaceholderText(/粘贴代码片段/), "x = 1");
-    await user.click(screen.getByText("本次 Agent 提示词覆盖（可选）"));
+    await user.click(screen.getByText("本次 Agent 开关与提示词覆盖（可选）"));
     const prompt = screen.getByRole("textbox", { name: "安全 临时提示词" });
     await user.clear(prompt);
     await user.type(prompt, "检查注入");
     await user.click(screen.getByRole("button", { name: "提交评审" }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/quick-reviews", expect.objectContaining({
       prompt_overrides: { security: "检查注入" },
+    })));
+  });
+
+  it("supports toggling agents off and submits the enabled subset", async () => {
+    apiPost.mockResolvedValue({ task_id: "t-toggle" });
+    const user = userEvent.setup();
+    renderAt("/quick-reviews?new=1");
+    await user.type(await screen.findByPlaceholderText(/粘贴代码片段/), "x = 1");
+    await user.click(screen.getByText("本次 Agent 开关与提示词覆盖（可选）"));
+    // 默认四开全开；先确认未动开关时不携带 enabled_agents
+    await screen.findByRole("textbox", { name: "安全 临时提示词" });
+    // 关闭"安全"与"规范符合度"
+    await user.click(screen.getByRole("switch", { name: "安全 开关" }));
+    await user.click(screen.getByRole("switch", { name: "规范符合度 开关" }));
+    expect(screen.queryByRole("textbox", { name: "安全 临时提示词" }))
+      .not.toBeInTheDocument();
+    // 被关闭的 Agent 不参与 override 提交
+    const prompt = screen.getByRole("textbox", { name: "逻辑与边界 临时提示词" });
+    await user.clear(prompt);
+    await user.type(prompt, "重点看边界");
+    await user.click(screen.getByRole("button", { name: "提交评审" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/quick-reviews", expect.objectContaining({
+      enabled_agents: ["logic_boundary", "performance"],
+      prompt_overrides: { logic_boundary: "重点看边界" },
     })));
   });
 
