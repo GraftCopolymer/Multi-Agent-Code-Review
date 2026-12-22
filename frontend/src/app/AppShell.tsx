@@ -1,9 +1,12 @@
 import {
+  DesktopOutlined,
   FileDoneOutlined,
   HomeOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  MoonOutlined,
   ProjectOutlined,
+  SunOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -108,6 +111,8 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         theme="light"
         width={168}
         collapsedWidth={48}
+        breakpoint="lg"
+        onBreakpoint={(broken) => setCollapsed(broken)}
         style={{ borderRight: `1px solid ${antdToken.colorBorderSecondary}` }}
       >
         <div
@@ -171,12 +176,24 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
             lineHeight: "44px",
           }}
         >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              minWidth: 0,
+              flex: "0 1 auto",
+              overflow: "hidden",
+              whiteSpace: "nowrap",
+            }}
+          >
           {crumbs.map((crumb, index) => (
             <span
               key={`${crumb}-${index}`}
               style={{
                 color: index === crumbs.length - 1 ? antdToken.colorText : antdToken.colorTextSecondary,
                 fontWeight: index === crumbs.length - 1 ? 600 : 400,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
               }}
             >
               {index > 0 && (
@@ -185,6 +202,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
               {crumb}
             </span>
           ))}
+          </div>
           <span style={{ marginLeft: "auto" }} />
           <Space>
             <ThemeSwitcher theme={theme} setTheme={setTheme} />
@@ -214,24 +232,25 @@ function ThemeSwitcher({
   theme: string;
   setTheme: (t: "light" | "dark" | "system") => void;
 }) {
+  const LABELS = { light: "浅色", dark: "深色", system: "跟随系统" } as const;
+  const icons = { light: <SunOutlined />, dark: <MoonOutlined />, system: <DesktopOutlined /> };
   return (
-    <Space size={4}>
-      {(
-        [
-          ["light", "浅色"],
-          ["dark", "深色"],
-          ["system", "跟随系统"],
-        ] as const
-      ).map(([value, label]) => (
-        <Button
-          key={value}
-          size="small"
-          type={theme === value ? "primary" : "text"}
-          onClick={() => setTheme(value)}
-        >
-          {label}
-        </Button>
-      ))}
-    </Space>
+    <Dropdown
+      trigger={["click"]}
+      menu={{
+        items: (Object.keys(LABELS) as (keyof typeof LABELS)[]).map((value) => ({
+          key: value,
+          icon: icons[value],
+          label: LABELS[value],
+        })),
+        selectable: true,
+        selectedKeys: [theme],
+        onClick: ({ key }) => setTheme(key as "light" | "dark" | "system"),
+      }}
+    >
+      <Button size="small" icon={icons[theme as keyof typeof icons]}>
+        {LABELS[theme as keyof typeof LABELS]}
+      </Button>
+    </Dropdown>
   );
 }

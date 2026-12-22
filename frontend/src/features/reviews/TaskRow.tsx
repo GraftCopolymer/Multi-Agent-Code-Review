@@ -48,7 +48,8 @@ export function TaskRow({ item }: { item: TaskViewItem }) {
       style={{
         display: "flex",
         alignItems: "center",
-        gap: 12,
+        flexWrap: "wrap",
+        gap: "10px 12px",
         padding: "11px 16px",
         borderBottom: `1px solid ${antdToken.colorBorderSecondary}`,
       }}

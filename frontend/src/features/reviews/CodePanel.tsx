@@ -191,6 +191,7 @@ export function CodePanel({
                   minimap: { enabled: false },
                   lineNumbers: "on",
                   scrollBeyondLastLine: false,
+                  wordWrap: "on",
                   fontFamily:
                     '"JetBrains Mono", "SF Mono", Consolas, monospace',
                   glyphMargin: false,

@@ -101,7 +101,8 @@ describe("HomePage", () => {
     renderHome();
 
     expect(await screen.findByText(/该范围内没有评审任务/)).toBeInTheDocument();
-    expect(screen.getByText(/发起一次评审/)).toBeInTheDocument();
+    expect(screen.getByText(/进入项目/)).toBeInTheDocument();
+    expect(screen.getByText(/发起一次快速评审/)).toBeInTheDocument();
   });
 
   it("paginates with offset in the url", async () => {
