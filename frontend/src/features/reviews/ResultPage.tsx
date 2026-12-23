@@ -272,48 +272,28 @@ const statusLabelOf = (path: string) => {
         className="panel panel--hero panel--pad review-report-header stagger"
         style={{ ["--stagger-i"]: 0 } as CSSProperties}
       >
-        <VerdictSeal key={id} verdict={result.conclusion.verdict} />
-        <div className="review-report-heading">
+        <div className="review-report-titlerow">
+          <VerdictSeal key={id} verdict={result.conclusion.verdict} />
           <h1 className="page-title">
             {taskQuery.data ? taskDisplayTitle(taskQuery.data) : "评审报告"}
           </h1>
-          <div className="review-report-meta">
-            <code>评审版本 {result.version}</code>
-            {taskQuery.data?.trigger && (
-              <span>触发：{taskQuery.data.trigger}</span>
-            )}
-            {taskQuery.data?.source && (
-              <span>来源：{taskQuery.data.source}</span>
-            )}
-            <span>
-              覆盖：{result.coverage.succeeded.length}/
-              {result.coverage.attempted.length} Agent
-            </span>
-            <span>
-              Token：{result.usage.input_tokens.toLocaleString()} 入 /{" "}
-              {result.usage.output_tokens.toLocaleString()} 出
-            </span>
-            <span>热更新：{result.reloads.length} 次</span>
-          </div>
-          <p className="review-report-rationale">{result.conclusion.rationale}</p>
           <div className="review-report-actions">
-            <Button
-              type="primary"
-              loading={downloading}
-              onClick={() => void downloadReport()}
-            >
-              下载 Markdown 报告
-            </Button>
-            <Button onClick={() => updateSearch({ diff: "1", detail: null })}>
-              查看 diff
-            </Button>
-            <Link
-              className="review-detail-link"
-              to={{ search: `?${updatedSearch({ detail: "1", diff: null })}` }}
-            >
-              任务详情
-            </Link>
-          </div>
+          <Button
+            type="primary"
+            loading={downloading}
+            onClick={() => void downloadReport()}
+          >
+            下载 Markdown 报告
+          </Button>
+          <Button onClick={() => updateSearch({ diff: "1", detail: null })}>
+            查看 diff
+          </Button>
+          <Link
+            className="review-detail-link"
+            to={{ search: `?${updatedSearch({ detail: "1", diff: null })}` }}
+          >
+            任务详情
+          </Link>
           {downloaded && (
             <Typography.Text type="success">
               已下载 Markdown 报告
@@ -324,7 +304,27 @@ const statusLabelOf = (path: string) => {
               {downloadError}
             </Typography.Text>
           )}
+          </div>
         </div>
+        <div className="review-report-meta">
+          <code>评审版本 {result.version}</code>
+          {taskQuery.data?.trigger && (
+            <span>触发：{taskQuery.data.trigger}</span>
+          )}
+          {taskQuery.data?.source && (
+            <span>来源：{taskQuery.data.source}</span>
+          )}
+          <span>
+            覆盖：{result.coverage.succeeded.length}/
+            {result.coverage.attempted.length} Agent
+          </span>
+          <span>
+            Token：{result.usage.input_tokens.toLocaleString()} 入 /{" "}
+            {result.usage.output_tokens.toLocaleString()} 出
+          </span>
+          <span>热更新：{result.reloads.length} 次</span>
+        </div>
+        <p className="review-report-rationale">{result.conclusion.rationale}</p>
       </header>
 
       <Collapse

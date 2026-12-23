@@ -164,7 +164,8 @@
 
 /* ---------- 固定视口三栏布局 ---------- */
 
-.review-report-fixed {
+.page.review-report-fixed {
+  /* 双类提升特异性：压过 .page 的 display:grid / align-content:start */
   height: 100%;
   min-height: 0;
   display: flex;
@@ -175,21 +176,66 @@
 
 .review-report-fixed .review-report-header {
   flex: none;
-  padding: 12px 16px;
+  padding: 10px 16px;
   display: flex;
-  align-items: center;
-  gap: 16px;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.review-report-fixed .review-report-heading {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 2px;
+.review-report-fixed .review-report-titlerow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.review-report-fixed .review-report-actions {
+  margin-left: auto;
 }
 
 .review-report-fixed .review-report-meta {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+  margin-top: 0;
+}
+
+.review-report-fixed .review-report-meta::-webkit-scrollbar {
+  height: 3px;
+}
+
+.review-report-fixed .review-report-meta::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-2) 45%, transparent);
+}
+
+.page.review-report-fixed .review-verdict-seal {
+  width: 60px;
+  padding: 8px 6px 7px;
+  border-radius: 8px;
+}
+
+.page.review-report-fixed .review-verdict-seal {
+  width: 60px;
+  padding: 8px 6px 7px;
+  border-radius: 8px;
+}
+
+.page.review-report-fixed .review-verdict-word {
+  font-size: 15px;
+}
+
+.page.review-report-fixed .review-verdict-copy {
+  display: none;
+}
+
+.review-report-fixed .review-report-meta code {
+  display: inline-block;
+  max-width: 160px;
+  overflow: hidden;
+  vertical-align: bottom;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .review-report-fixed .review-report-rationale {
@@ -257,6 +303,7 @@
 }
 
 .review-col-body--flush {
+  height: 100%;
   overflow: hidden;
   display: flex;
   flex-direction: column;
