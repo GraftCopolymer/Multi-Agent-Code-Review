@@ -115,6 +115,25 @@ describe("AgentProcessCards", () => {
     expect(screen.queryByRole("button", { name: "逻辑与边界 执行过程" })).not.toBeInTheDocument();
   });
 
+  it("hides the thinking section when no thinking lines exist", async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentProcessCards
+        events={[
+          event(1, "agents_started", { agents: ["security"] }),
+          event(2, "agent_output_line", { agent: "security", round: 1, text: "只有输出" }),
+          event(3, "agent_finished", { agent: "security", findings_count: 1, status: "completed" }),
+        ]}
+        agentStatus={{}}
+        enabledAgents={null}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "安全 执行过程" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText(/思考过程/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText("只有输出")).toBeInTheDocument();
+  });
+
   it("failed agent keeps collected output and shows 失败 badge", () => {
     render(
       <AgentProcessCards

@@ -20,6 +20,7 @@ from code_review.review.contracts import (
     Severity,
     TokenUsage,
     ToolCall,
+    ToolEvent,
 )
 from code_review.review.model import ModelClient
 from code_review.review.tooling import DispatchDetail, JsonTool, ToolRegistry
@@ -70,6 +71,7 @@ class ArbitrationOutcome(BaseModel):
     final_findings: tuple[FinalFinding, ...] = ()
     usage: TokenUsage = TokenUsage()
     prompt_version: str | None = None
+    tool_events: tuple[ToolEvent, ...] = ()
 
 
 class _MergedGroup(BaseModel):
@@ -233,6 +235,7 @@ async def arbitrate(
         on_tool_call=on_tool_call,
     )
     outcome = await agent.run()
+    outcome = outcome.model_copy(update={"tool_events": tuple(agent.tool_events)})
     if on_event is not None:
         status = "failed" if outcome.failures and not outcome.decisions else "completed"
         await on_event(

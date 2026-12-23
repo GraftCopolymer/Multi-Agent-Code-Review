@@ -301,6 +301,9 @@ async def test_arbitrate_emits_lifecycle_events_and_lines(tmp_path: Path) -> Non
     assert payload["decisions_count"] == 1
     assert line_hook.calls == [(_LABEL, 1, "thinking", "两条意见指向同一行，合并")]
     assert tool_hook.calls == [(_LABEL, 1, "submit_arbitration", arguments)]
+    # 仲裁工具调用进入 outcome（随 ReviewResult.tool_events 落库）
+    assert [event.tool for event in outcome.tool_events] == ["submit_arbitration"]
+    assert outcome.tool_events[0].arguments == arguments
 
 
 async def test_arbitrate_short_circuit_emits_no_events(tmp_path: Path) -> None:

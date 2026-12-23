@@ -130,7 +130,7 @@ class ReviewEngine:
             input_truncated=truncated,
             input_ratio=round(actual_bytes / original_bytes, 4) if original_bytes else 1.0,
             rules_used=tuple(dict.fromkeys(rules_used)),
-            tool_events=batch.tool_events,
+            tool_events=(*batch.tool_events, *outcome.tool_events),
             raw_findings=batch.raw_findings,
             superseded_findings=superseded,
             reloads=reload_records,
