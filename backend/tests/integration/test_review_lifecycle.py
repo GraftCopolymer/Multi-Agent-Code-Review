@@ -202,10 +202,16 @@ async def test_agent_finished_events_persisted(
 
         events = await app.state.events.since(task_id, 0)
         finished = [event for event in events if event.event == "agent_finished"]
-        assert len(finished) == 4
-        payload = finished[0].payload
+        # 四个评审 Agent 各恰好一条 + 仲裁验收后一条（agent="arbitration"）
+        assert len(finished) == 5
+        review_finished = [event for event in finished if event.payload["agent"] != "arbitration"]
+        assert len(review_finished) == 4
+        payload = review_finished[0].payload
         assert set(payload) == {"agent", "findings_count", "status"}
         assert payload["status"] == "completed"
+        arbitration = [event for event in finished if event.payload["agent"] == "arbitration"]
+        assert arbitration[0].payload["status"] == "completed"
+        assert arbitration[0].payload["decisions_count"] >= 0
 
 
 async def test_cancelled_task_cannot_be_overwritten_by_late_result(

@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from code_review.ingestion.diff import truncate_diff
@@ -7,7 +7,7 @@ from code_review.knowledge.rules_tool import SearchRulesTool
 from code_review.knowledge.store import RuleStore
 from code_review.parsing.context import SourceSnapshot, build_context
 from code_review.prompting.templates import PromptLibrary
-from code_review.review.agents import run_agents
+from code_review.review.agents import AgentLineHook, AgentToolHook, run_agents
 from code_review.review.arbitration import arbitrate
 from code_review.review.contracts import (
     AgentBatchResult,
@@ -43,6 +43,9 @@ class ReviewEngine:
         rules: tuple[UUID, int, RuleStore] | None = None,
         reload: ReloadSession | None = None,
         on_agent_done: Callable[[AgentRole, int, str], Awaitable[None]] | None = None,
+        on_model_line: AgentLineHook | None = None,
+        on_tool_call: AgentToolHook | None = None,
+        on_event: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
     ) -> ReviewResult:
         if config.context_level == "repository" and snapshot.repository is None:
             raise ValueError("repository 上下文等级需要仓库检出")
@@ -82,6 +85,8 @@ class ReviewEngine:
             rules_tools=rules_tools,
             reload_session=reload,
             on_agent_done=on_agent_done,
+            on_model_line=on_model_line,
+            on_tool_call=on_tool_call,
         )
         final_snapshot = snapshot
         final_context = context
@@ -104,6 +109,9 @@ class ReviewEngine:
             self._model,
             prompts=self._prompts,
             repository=final_snapshot.repository,
+            on_model_line=on_model_line,
+            on_tool_call=on_tool_call,
+            on_event=on_event,
         )
         coverage = build_coverage(batch, final_snapshot)
         conclusion = build_conclusion(

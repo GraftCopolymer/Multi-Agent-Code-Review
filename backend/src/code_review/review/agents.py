@@ -30,12 +30,21 @@ from code_review.review.contracts import (
     ToolPolicy,
 )
 from code_review.review.jsonio import extract_json_object
-from code_review.review.model import ModelClient, ModelRequest, ModelResult
+from code_review.review.model import (
+    LineKind,
+    ModelClient,
+    ModelLineCallback,
+    ModelRequest,
+    ModelResult,
+)
 from code_review.review.reload import PreparedReload, ReloadSession
 from code_review.review.tooling import Tool, ToolRegistry
 from code_review.review.tools import RepositoryTools, repository_tools
 
 logger = structlog.get_logger()
+
+AgentLineHook = Callable[[str, int, LineKind, str], Awaitable[None]]
+AgentToolHook = Callable[[str, int, str, str], Awaitable[None]]
 
 
 @dataclass
@@ -84,6 +93,8 @@ class BaseAgent:
         temperature: float | None = None,
         seed: int | None = None,
         reload_session: ReloadSession | None = None,
+        on_model_line: AgentLineHook | None = None,
+        on_tool_call: AgentToolHook | None = None,
     ) -> None:
         self._model = model
         self._model_name = model_name
@@ -96,8 +107,22 @@ class BaseAgent:
         self._temperature = temperature
         self._seed = seed
         self._reload_session = reload_session
+        self._on_model_line = on_model_line
+        self._on_tool_call = on_tool_call
         self._seen_generation = 0
         self.tool_events: list[ToolEvent] = []
+
+    def _line_emitter(self, round_index: int) -> ModelLineCallback | None:
+        """把模型层的 (kind, text) 行包装为带 agent/轮次上下文的钩子调用。"""
+        if self._on_model_line is None:
+            return None
+        hook = self._on_model_line
+        agent = self.agent_name
+
+        async def _emit(kind: LineKind, text: str) -> None:
+            await hook(agent, round_index, kind, text)
+
+        return _emit
 
     @property
     def agent_name(self) -> str:
@@ -152,7 +177,9 @@ class BaseAgent:
             )
             try:
                 async with asyncio.timeout(self._timeout):
-                    result: ModelResult = await self._model.complete(request)
+                    result: ModelResult = await self._model.complete(
+                        request, on_line=self._line_emitter(round_index)
+                    )
             except TimeoutError:
                 return ToolLoopRun(
                     usage=usage,
@@ -179,6 +206,10 @@ class BaseAgent:
             )
             executed = 0
             for call in result.tool_calls:
+                if self._on_tool_call is not None:
+                    await self._on_tool_call(
+                        self.agent_name, round_index, call.name, call.arguments
+                    )
                 if self._max_calls is not None and executed >= self._max_calls:
                     messages.append(
                         ChatMessage(
@@ -239,7 +270,9 @@ class BaseAgent:
         )
         try:
             async with asyncio.timeout(self._timeout):
-                result: ModelResult = await self._model.complete(request)
+                result: ModelResult = await self._model.complete(
+                    request, on_line=self._line_emitter(0)
+                )
         except TimeoutError:
             return ToolLoopRun(failure=f"模型调用超过 {self._timeout}s 超时")
         except Exception as exc:
@@ -247,6 +280,8 @@ class BaseAgent:
             logger.warning("model_call_failed", label=request.label, reason=reason)
             return ToolLoopRun(failure=reason)
         for call in result.tool_calls:
+            if self._on_tool_call is not None:
+                await self._on_tool_call(self.agent_name, 0, call.name, call.arguments)
             if registry is not None:
                 if not registry.knows(call.name):
                     self.on_unknown_tool(call, 0)
@@ -289,6 +324,8 @@ class ReviewAgent(BaseAgent):
         registry: ToolRegistry | None = None,
         evidence_required: bool = False,
         reload_session: ReloadSession | None = None,
+        on_model_line: AgentLineHook | None = None,
+        on_tool_call: AgentToolHook | None = None,
     ) -> None:
         super().__init__(
             model=model,
@@ -300,6 +337,8 @@ class ReviewAgent(BaseAgent):
             temperature=config.temperature,
             seed=config.seed,
             reload_session=reload_session,
+            on_model_line=on_model_line,
+            on_tool_call=on_tool_call,
         )
         self._role = role
         self._config = config
@@ -539,6 +578,8 @@ async def run_agents(
     rules_tools: Sequence[Tool] = (),
     reload_session: ReloadSession | None = None,
     on_agent_done: Callable[[AgentRole, int, str], Awaitable[None]] | None = None,
+    on_model_line: AgentLineHook | None = None,
+    on_tool_call: AgentToolHook | None = None,
 ) -> AgentBatchResult:
     library = prompts if prompts is not None else PromptLibrary()
     roles = [role for role in AGENT_ORDER if role in config.enabled_agents]
@@ -559,6 +600,8 @@ async def run_agents(
                 registry=registry,
                 evidence_required=repository is not None,
                 reload_session=reload_session,
+                on_model_line=on_model_line,
+                on_tool_call=on_tool_call,
             )
         )
     if reload_session is None:

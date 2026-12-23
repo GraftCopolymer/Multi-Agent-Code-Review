@@ -172,8 +172,31 @@ class ReviewWorker:
                     },
                 )
 
+            async def on_event(event: str, payload: dict[str, Any]) -> None:
+                await self._events.append(task_id, event, payload)
+
+            async def on_model_line(agent: str, round_no: int, kind: str, text: str) -> None:
+                name = "agent_thinking_line" if kind == "thinking" else "agent_output_line"
+                await self._events.append(
+                    task_id, name, {"agent": agent, "round": round_no, "text": text}
+                )
+
+            async def on_tool_call(agent: str, round_no: int, tool: str, arguments: str) -> None:
+                await self._events.append(
+                    task_id,
+                    "agent_tool_call",
+                    {"agent": agent, "round": round_no, "tool": tool, "arguments": arguments},
+                )
+
             result = await engine.review(
-                snapshot, config, rules=rules, reload=session, on_agent_done=on_agent_done
+                snapshot,
+                config,
+                rules=rules,
+                reload=session,
+                on_agent_done=on_agent_done,
+                on_model_line=on_model_line,
+                on_tool_call=on_tool_call,
+                on_event=on_event,
             )
             final_state = result.state
             await self._events.append(

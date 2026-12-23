@@ -1,5 +1,6 @@
 """仲裁 Agent：意见聚合、语义去重与冲突裁决，经 submit_arbitration 工具提交，多轮查证。"""
 
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 import structlog
@@ -8,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from code_review.ingestion.repository import RepositoryCheckout
 from code_review.parsing.context import ReviewContext
 from code_review.prompting.templates import PromptLibrary
-from code_review.review.agents import BaseAgent
+from code_review.review.agents import AgentLineHook, AgentToolHook, BaseAgent
 from code_review.review.contracts import (
     SEVERITY_RANK,
     ArbitrationDecision,
@@ -147,6 +148,8 @@ class ArbitrationAgent(BaseAgent):
         context: ReviewContext,
         prompts: PromptLibrary | None = None,
         repository: RepositoryCheckout | None = None,
+        on_model_line: AgentLineHook | None = None,
+        on_tool_call: AgentToolHook | None = None,
     ) -> None:
         self._raw_findings = raw_findings
         self._state = _State()
@@ -165,6 +168,8 @@ class ArbitrationAgent(BaseAgent):
             timeout=config.request_timeout_seconds,
             temperature=config.temperature,
             seed=config.seed,
+            on_model_line=on_model_line,
+            on_tool_call=on_tool_call,
         )
         library = prompts if prompts is not None else PromptLibrary()
         prompt = library.render_arbitration(context, raw_findings, config)
@@ -209,9 +214,14 @@ async def arbitrate(
     *,
     prompts: PromptLibrary | None = None,
     repository: RepositoryCheckout | None = None,
+    on_model_line: AgentLineHook | None = None,
+    on_tool_call: AgentToolHook | None = None,
+    on_event: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> ArbitrationOutcome:
     if len(raw_findings) < 2 or (not config.dedup_enabled and not config.arbitration_enabled):
         return _finalize(raw_findings, _State(), TokenUsage(), None)
+    if on_event is not None:
+        await on_event("arbitration_started", {})
     agent = ArbitrationAgent(
         model=model,
         config=config,
@@ -219,8 +229,17 @@ async def arbitrate(
         context=context,
         prompts=prompts,
         repository=repository,
+        on_model_line=on_model_line,
+        on_tool_call=on_tool_call,
     )
-    return await agent.run()
+    outcome = await agent.run()
+    if on_event is not None:
+        status = "failed" if outcome.failures and not outcome.decisions else "completed"
+        await on_event(
+            "agent_finished",
+            {"agent": _LABEL, "status": status, "decisions_count": len(outcome.decisions)},
+        )
+    return outcome
 
 
 def _apply_decision(
