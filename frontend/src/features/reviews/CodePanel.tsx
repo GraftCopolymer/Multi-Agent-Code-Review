@@ -105,7 +105,7 @@ export function CodePanel({
   }, [taskId, currentPath, selectedLine, fileQuery.data]);
 
   // 选中意见的行区间装饰：覆盖范围内每一行，脉冲动画由 CSS 承担
-  useEffect(() => {
+  const applySelectionDecoration = () => {
     const editor = editorRef.current;
     const monaco = monacoRef.current;
     if (!editor || !monaco || !fileQuery.data) return;
@@ -120,6 +120,11 @@ export function CodePanel({
         options: { isWholeLine: true, className: "review-selected-line" },
       },
     ]);
+  };
+
+  useEffect(() => {
+    // Monaco 异步挂载：data 先就绪时 effect 会空跑，onMount 需再应用一次
+    applySelectionDecoration();
   }, [taskId, currentPath, selectedLine, selectedLineEnd, fileQuery.data]);
 
   if (snapshots.length === 0)
@@ -202,6 +207,7 @@ export function CodePanel({
                       },
                     })),
                   );
+                  applySelectionDecoration();
                   if (selectedLine) {
                     mounted.revealLineInCenter(selectedLine);
                     mounted.setPosition({
