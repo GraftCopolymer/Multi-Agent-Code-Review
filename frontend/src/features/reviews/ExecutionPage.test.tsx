@@ -1,11 +1,16 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ExecutionPage } from "./ExecutionPage";
 
-const { useTaskEvents, apiPost } = vi.hoisted(() => ({ useTaskEvents: vi.fn(), apiPost: vi.fn() }));
-vi.mock("../../api/client", () => ({ apiPost }));
+const { useTaskEvents, apiGet, apiPost } = vi.hoisted(() => ({ useTaskEvents: vi.fn(), apiGet: vi.fn(), apiPost: vi.fn() }));
+
+beforeEach(() => {
+  apiGet.mockReset();
+  apiGet.mockResolvedValue({ task_id: "t1", state: "running" });
+});
+vi.mock("../../api/client", () => ({ apiGet, apiPost }));
 vi.mock("./useTaskEvents", () => ({ useTaskEvents }));
 
 function renderPage() {
@@ -63,4 +68,47 @@ describe("ExecutionPage stream failure", () => {
     expect(await screen.findByText("报告已打开", {}, { timeout: 2500 })).toBeInTheDocument();
   });
 
+});
+
+describe("ExecutionPage historical mode", () => {
+  it("does not auto-redirect for an already-terminal task and offers a report button", async () => {
+    apiGet.mockResolvedValue({ task_id: "t1", state: "completed" });
+    useTaskEvents.mockReturnValue({
+      events: [
+        { seq: 1, event: "agents_started", payload: { agents: ["security"] } },
+        { seq: 2, event: "agent_thinking_line", payload: { agent: "security", round: 1, text: "历史思考" } },
+        { seq: 3, event: "agent_output_line", payload: { agent: "security", round: 1, text: "历史输出" } },
+        { seq: 4, event: "completed", payload: { conclusion: "yellow", findings: 1 } },
+      ],
+      status: "done", agentStatus: { security: "completed" }, retry: vi.fn(),
+    });
+    renderPage();
+
+    // 历史回放可见（输出尾部）
+    expect(await screen.findByText(/历史输出/)).toBeInTheDocument();
+    // 不自动跳报告
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    expect(screen.queryByText("报告已打开")).not.toBeInTheDocument();
+    // 过程内容经对话框回放（思考默认折叠，展开后可见）
+    await userEvent.click(screen.getByRole("button", { name: "安全 执行过程" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(within(dialog).getByText(/思考过程 · 共 1 行/));
+    expect(within(dialog).getByText("历史思考")).toBeInTheDocument();
+    // 提供手动入口
+    await userEvent.click(screen.getByRole("button", { name: "打开报告" }));
+    expect(screen.getByText("报告已打开")).toBeInTheDocument();
+  });
+
+  it("still auto-redirects when terminal arrives while watching live", async () => {
+    apiGet.mockResolvedValue({ task_id: "t1", state: "running" });
+    useTaskEvents.mockReturnValue({
+      events: [
+        { seq: 1, event: "running", payload: {} },
+        { seq: 2, event: "completed", payload: {} },
+      ],
+      status: "done", agentStatus: {}, retry: vi.fn(),
+    });
+    renderPage();
+    expect(await screen.findByText("报告已打开", {}, { timeout: 2500 })).toBeInTheDocument();
+  });
 });

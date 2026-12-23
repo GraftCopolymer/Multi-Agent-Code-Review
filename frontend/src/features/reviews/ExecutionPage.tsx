@@ -3,7 +3,7 @@ import { Button, Spin, Typography } from "antd";
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { apiPost } from "../../api/client";
+import { apiGet, apiPost } from "../../api/client";
 import { AgentProcessCards } from "./AgentProcessCards";
 import { useTaskEvents } from "./useTaskEvents";
 
@@ -24,6 +24,8 @@ export function ExecutionPage() {
 
   const [cancelRequested, setCancelRequested] = useState(false);
   const [cancelError, setCancelError] = useState<string>();
+  // 历史模式：页面打开时任务已终态——完整回放过程卡，不自动跳报告
+  const [historical, setHistorical] = useState(false);
   const version = events.findLast((event) => event.event === "target_version_changed");
   const startedPayload = events.find((event) => event.event === "agents_started")?.payload.agents;
   const enabledAgents = Array.isArray(startedPayload) ? startedPayload.map(String) : null;
@@ -33,11 +35,26 @@ export function ExecutionPage() {
   const reportReady = terminal?.event === "completed" || terminal?.event === "partial";
 
   useEffect(() => {
-    if (reportReady) {
+    if (!id) return;
+    let cancelled = false;
+    apiGet<{ state?: string }>(`/api/reviews/${id}`)
+      .then((task) => {
+        if (!cancelled && task.state && TERMINAL_EVENTS.includes(task.state)) {
+          setHistorical(true);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    if (reportReady && !historical) {
       const timer = setTimeout(() => navigate(`/reviews/${id}`, { replace: true }), 1500);
       return () => clearTimeout(timer);
     }
-  }, [reportReady, id, navigate]);
+  }, [reportReady, historical, id, navigate]);
 
   const stageIndex = STAGES.findLastIndex((stage) =>
     events.some((event) => event.event === stage.key),
@@ -113,7 +130,11 @@ export function ExecutionPage() {
       )}
       {cancelError && <Typography.Text type="danger">{cancelError}</Typography.Text>}
       {reportReady && (
-        <Typography.Text>评审完成，正在打开报告…</Typography.Text>
+        historical ? (
+          <Button onClick={() => navigate(`/reviews/${id}`)}>打开报告</Button>
+        ) : (
+          <Typography.Text>评审完成，正在打开报告…</Typography.Text>
+        )
       )}
     </div>
   );
