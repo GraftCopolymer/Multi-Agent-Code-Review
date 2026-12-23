@@ -72,7 +72,7 @@ class ScriptedModel:
                 return role
         return None
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         role = self.role_of(request)
         if self._barrier is not None:
@@ -246,22 +246,28 @@ async def test_async_client_propagates_usage() -> None:
         body = json.loads(request.content)
         assert body["model"] == "test-model"
         assert body["messages"][0]["role"] == "user"
+        chunk = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "test-model",
+            "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}],
+        }
+        usage_chunk = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "test-model",
+            "choices": [],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+        }
+        body = (
+            f"data: {json.dumps(chunk)}\n\n"
+            f"data: {json.dumps(usage_chunk)}\n\n"
+            "data: [DONE]\n\n"
+        ).encode()
         return httpx2.Response(
-            200,
-            json={
-                "id": "chatcmpl-1",
-                "object": "chat.completion",
-                "created": 1,
-                "model": "test-model",
-                "choices": [
-                    {
-                        "index": 0,
-                        "message": {"role": "assistant", "content": "ok"},
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
-            },
+            200, content=body, headers={"content-type": "text/event-stream"}
         )
 
     transport = httpx2.MockTransport(handler)
@@ -306,7 +312,7 @@ class MultiStepModel:
         self._steps = list(steps)
         self.requests: list[ModelRequest] = []
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         if not self._steps:
             return ModelResult(text="")

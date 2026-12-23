@@ -83,7 +83,7 @@ async def test_engine_applies_input_budget_and_records_metrics() -> None:
     from code_review.review.engine import ReviewEngine
 
     class EmptyModel:
-        async def complete(self, request: ModelRequest) -> ModelResult:
+        async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
             return ModelResult(text="")
 
     big_raw = "diff --git a/f.py b/f.py\n" + "".join(f" ctx {n}\n" for n in range(3000))

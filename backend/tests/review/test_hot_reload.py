@@ -495,7 +495,7 @@ class SequencedModel:
             if marker in "\n".join(message.content for message in request.messages)
         )
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         steps = self._steps.get(self._role_of(request) or "", [])
         if not steps:

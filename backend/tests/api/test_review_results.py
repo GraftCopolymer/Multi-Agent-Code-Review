@@ -66,7 +66,7 @@ class ScriptedModel:
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         joined = "\n".join(message.content for message in request.messages)
         if "ARBITRATION-MARKER" in joined:

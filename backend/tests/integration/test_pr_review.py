@@ -76,7 +76,7 @@ class ScriptedModel:
                 return role.value
         return None
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         steps = self._responses.get(self._key(request) or "", [])
         if steps:

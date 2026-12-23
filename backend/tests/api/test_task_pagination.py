@@ -49,7 +49,7 @@ def _library(tmp_path: Any) -> Any:
 
 
 class EmptyModel:
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         return ModelResult(text="", input_tokens=1, output_tokens=1)
 
 

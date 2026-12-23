@@ -99,7 +99,7 @@ class ReloadBlockingModel:
         self.second_phase_started = asyncio.Event()
         self.requests: list[ModelRequest] = []
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         joined = "\n".join(message.content for message in request.messages)
         if "ARBITRATION-MARKER" in joined:
@@ -446,7 +446,7 @@ async def test_no_followup_after_failed_task(
     tmp_path: Path, sessionmaker: Any, settings: Settings
 ) -> None:
     class FailingModel:
-        async def complete(self, request: ModelRequest) -> ModelResult:
+        async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
             raise RuntimeError("model unavailable")
 
     origin, base_sha, head_a, head_b = _pr_repo(tmp_path)
@@ -483,7 +483,7 @@ async def test_pending_before_agents_start_is_applied_without_running_old_head(
         def __init__(self) -> None:
             self.requests: list[ModelRequest] = []
 
-        async def complete(self, request: ModelRequest) -> ModelResult:
+        async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
             self.requests.append(request)
             joined = "\n".join(message.content for message in request.messages)
             if "ARBITRATION-MARKER" in joined:

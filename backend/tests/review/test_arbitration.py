@@ -83,7 +83,7 @@ class ScriptedModel:
         self._steps = list(steps)
         self.requests: list[ModelRequest] = []
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         if not self._steps:
             return ModelResult(text="")

@@ -26,7 +26,7 @@ class FakeMail:
 class EmptyModel:
     """任务提交测试不运行引擎，模型不会被调用。"""
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         return ModelResult(text="")
 
 

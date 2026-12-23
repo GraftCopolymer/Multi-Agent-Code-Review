@@ -22,7 +22,7 @@ class FakeMail:
 
 
 class EmptyModel:
-    async def complete(self, request: Any) -> Any:
+    async def complete(self, request: Any, on_line: object = None) -> Any:
         from code_review.review.model import ModelResult
 
         return ModelResult(text="")

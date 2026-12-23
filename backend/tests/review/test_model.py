@@ -8,20 +8,33 @@ from structlog.testing import capture_logs
 from code_review.review.model import ChatMessage, ModelRequest, OpenAIModelClient
 
 
-def _chat_response(
-    *, content: str = "ok", finish_reason: str = "stop", reasoning: str | None = None
-) -> dict[str, object]:
-    message: dict[str, object] = {"role": "assistant", "content": content}
+def _sse_chunk(
+    *,
+    content: str | None = None,
+    reasoning: str | None = None,
+    finish_reason: str | None = None,
+    usage: dict[str, int] | None = None,
+) -> bytes:
+    delta: dict[str, object] = {}
+    if content is not None:
+        delta["content"] = content
     if reasoning is not None:
-        message["reasoning_content"] = reasoning
-    return {
+        delta["reasoning_content"] = reasoning
+    payload: dict[str, object] = {
         "id": "chatcmpl-1",
-        "object": "chat.completion",
+        "object": "chat.completion.chunk",
         "created": 1,
         "model": "test-model",
-        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
-        "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
     }
+    if usage is not None:
+        payload["usage"] = usage
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
+
+
+def _sse_response(*chunks: bytes) -> httpx2.Response:
+    body = b"".join(chunks) + b"data: [DONE]\n\n"
+    return httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
 
 
 def _client(http_client: httpx2.AsyncClient) -> AsyncOpenAI:
@@ -36,7 +49,9 @@ _REQUEST = ModelRequest(model="test-model", messages=(ChatMessage(role="user", c
 
 
 async def test_sdk_retries_are_disabled_in_favour_of_tenacity() -> None:
-    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json=_chat_response()))
+    transport = httpx2.MockTransport(
+        lambda request: _sse_response(_sse_chunk(content="ok", finish_reason="stop"))
+    )
     async with httpx2.AsyncClient(transport=transport) as http_client:
         client = _client(http_client)
         OpenAIModelClient(client)
@@ -50,7 +65,7 @@ async def test_retryable_status_is_retried_by_tenacity() -> None:
         calls["count"] += 1
         if calls["count"] < 3:
             return httpx2.Response(503, json={"error": {"message": "upstream"}})
-        return httpx2.Response(200, json=_chat_response(content="ok"))
+        return _sse_response(_sse_chunk(content="ok", finish_reason="stop"))
 
     transport = httpx2.MockTransport(handler)
     async with httpx2.AsyncClient(transport=transport) as http_client:
@@ -81,8 +96,11 @@ async def test_model_response_is_logged_with_reasoning_and_content() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
         assert body["seed"] == 7
-        return httpx2.Response(
-            200, json=_chat_response(content="评审结论", finish_reason="stop", reasoning="思考过程")
+        assert body["stream"] is True
+        return _sse_response(
+            _sse_chunk(reasoning="思考过程"),
+            _sse_chunk(content="评审结论", finish_reason="stop"),
+            _sse_chunk(usage={"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}),
         )
 
     transport = httpx2.MockTransport(handler)
@@ -111,12 +129,11 @@ async def test_model_response_is_logged_with_reasoning_and_content() -> None:
 
 async def test_empty_choices_fail_with_clear_reason() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
-        response = _chat_response(content="ok")
-        response["choices"] = []
-        return httpx2.Response(200, json=response)
+        # 流式响应一条 choice 都没有（病态响应）：必须显式报错而不是静默空结果
+        return _sse_response()
 
     transport = httpx2.MockTransport(handler)
     async with httpx2.AsyncClient(transport=transport) as http_client:
         model = OpenAIModelClient(_client(http_client))
-        with pytest.raises(ValueError, match="choices"):
+        with pytest.raises(ValueError, match="choice"):
             await model.complete(_REQUEST)

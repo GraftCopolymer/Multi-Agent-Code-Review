@@ -28,7 +28,7 @@ class FakeMail:
 class FindingsModel:
     """四类 Agent 各输出一条 Medium 意见（input.txt 行 1）；仲裁不合并。"""
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         joined = "\n".join(message.content for message in request.messages)
         if "ARBITRATION-MARKER" in joined:
             return ModelResult(text="")

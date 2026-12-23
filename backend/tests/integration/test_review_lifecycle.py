@@ -70,7 +70,7 @@ class ScriptedModel:
         self.requests: list[ModelRequest] = []
         self._block_until = block_until
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         event = self._block_until
         if event is not None:
@@ -89,7 +89,7 @@ class BlockingModel(ScriptedModel):
         self._release = release
         self.completed_calls = 0
 
-    async def complete(self, request: ModelRequest) -> ModelResult:
+    async def complete(self, request: ModelRequest, on_line: object = None) -> ModelResult:
         self.requests.append(request)
         await self._release.wait()
         self.completed_calls += 1

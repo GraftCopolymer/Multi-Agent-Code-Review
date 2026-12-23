@@ -113,6 +113,7 @@
 ### 实施阶段（TDD，每阶段门禁全绿才提交）
 
 - **Phase 1　模型层流式**：先用假 streaming SDK 响应写失败测试（行缓冲/思考回调/usage 提取/首 chunk 前重试/流中断失败）；**实测 ModelScope `stream=True` + reasoning delta + `include_usage`**（临时探针脚本，结论回写本节）；若模型不支持流式，本节回炉重议（备选伪流式需用户重新决策）。
+  - **探针结论（2026-12-23 实测）**：DeepSeek-V4.1-Flash 流式增量 ✅（116 chunks）、`reasoning_content` delta ✅（与 content 分开、独立 chunk 交付）、`include_usage` ✅（usage 在最后一个 chunk，choices 为空）；工具调用走**标准 `delta.tool_calls` 增量**（按 index 聚合 id/name/arguments 拼接），非工具 chunk 的 `delta.function_calls` 恒为空列表属噪声可忽略 → 方案维持真流式，不回炉。
 - **Phase 2　Agent/仲裁接线**：钩子转发、`arbitration_started`、`agent_finished(arbitration)`、tool_events 纳入结果；定向测试（四评审 Agent + 仲裁各一）。
 - **Phase 3　SSE wire**：新事件持久化与重放断言（扩展 `tests/api/test_events_wire.py`）；终态事件仍最后写入。
 - **Phase 4　前端**：`useTaskEvents` 累积 + 行卡重构 + 对话框组件（组件测试：徽标态、尾部滚动、对话框折叠/展开、工具中文标注、历史回放）。
