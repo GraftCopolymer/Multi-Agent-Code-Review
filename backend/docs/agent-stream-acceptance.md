@@ -41,5 +41,6 @@
 ## 门禁
 
 - 后端 285 passed + ruff + mypy strict 全绿（新增模型流式 9 项、Agent 钩子 6 项、SSE wire 1 项）。
-- 前端 133 passed + eslint + tsc + build 全绿（新增派生逻辑 5 项、卡片/对话框组件 5 项、执行页历史模式 2 项）。
+- 前端 134 passed + eslint + tsc + build 全绿（新增派生逻辑 5 项、卡片/对话框组件 6 项、执行页历史模式 2 项）。
+- 补充修复（main `2619cae`）：`ArbitrationOutcome` 增 `tool_events` 并随 `ReviewResult.tool_events` 落库（规划内的顺带修复项，验收时补齐）；对话框对无 reasoning 调用隐藏思考块。
 - 热更新重跑语义（作废轮次行如实流出、`agent_finished` 仅验收后发出）由 `tests/review/test_hot_reload.py` 与 `tests/api/test_events_wire.py` 锁定，本轮未做真实 webhook 热更新现场抽查。
