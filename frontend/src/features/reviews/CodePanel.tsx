@@ -5,6 +5,7 @@ import { Alert, Button, Typography } from "antd";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { apiGet } from "../../api/client";
 import { monoFontStack } from "../../theme/tokens";
+import { ThinHScroll } from "./ThinHScroll";
 import type { FileSnapshotMeta, FileSnapshotOut } from "../../api/types";
 import { useTheme } from "../../theme/context";
 
@@ -70,6 +71,7 @@ export function CodePanel({
   selectedLine,
   selectedLineEnd,
   selectedSide = "new",
+  findingCounts,
   onFileSelected,
 }: {
   taskId: string;
@@ -78,6 +80,8 @@ export function CodePanel({
   selectedLine?: number | null;
   selectedLineEnd?: number | null;
   selectedSide?: "old" | "new";
+  /** 每个文件的最终意见数（页签徽标）；未传时不显示徽标 */
+  findingCounts?: Record<string, number>;
   onFileSelected: (path: string) => void;
 }) {
   const { resolved } = useTheme();
@@ -138,22 +142,29 @@ export function CodePanel({
       : (languages[filename.split(".").pop() ?? ""] ?? "plaintext");
   return (
     <div className="review-code-panel">
-      <nav className="review-file-sidebar" aria-label="选择变更文件">
-        {snapshots.map((item) => (
-          <button
-            type="button"
-            key={item.path}
-            aria-current={item.path === currentPath}
-            onClick={() => onFileSelected(item.path)}
-          >
-            <code>{item.path}</code>
-            <small>
-              {statusLabels[item.status] ?? item.status} · 修改{" "}
-              {new Set(item.changed_lines).size} 行
-            </small>
-          </button>
-        ))}
-      </nav>
+      {snapshots.length > 1 && (
+        <ThinHScroll className="review-file-tabs" ariaLabel="选择变更文件">
+          {snapshots.map((item) => (
+            <button
+              type="button"
+              role="listitem"
+              key={item.path}
+              className={`review-file-tab${item.path === currentPath ? " is-active" : ""}`}
+              aria-current={item.path === currentPath || undefined}
+              onClick={() => onFileSelected(item.path)}
+            >
+              <code>{item.path}</code>
+              {findingCounts?.[item.path] ? (
+                <span className="review-file-tab-badge">{findingCounts[item.path]}</span>
+              ) : null}
+              <span className="review-file-tab-status">
+                {statusLabels[item.status] ?? item.status} · 修改{" "}
+                {new Set(item.changed_lines).size} 行
+              </span>
+            </button>
+          ))}
+        </ThinHScroll>
+      )}
       {!current ? (
         <Alert
           type="warning"
@@ -188,9 +199,10 @@ export function CodePanel({
           )}
           {fileQuery.data && (
             <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
+              <div className="review-code-editor-holder">
               <Editor
                 key={`${taskId}:${current.path}`}
-                height="420px"
+                height="100%"
                 language={language}
                 value={fileQuery.data.content}
                 theme={resolved === "dark" ? "vs-dark" : "light"}
@@ -226,6 +238,7 @@ export function CodePanel({
                   glyphMargin: false,
                 }}
               />
+              </div>
             </Suspense>
           )}
         </>

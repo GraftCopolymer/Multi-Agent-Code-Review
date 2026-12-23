@@ -162,19 +162,129 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 双栏布局 ---------- */
+/* ---------- 固定视口三栏布局 ---------- */
 
-.review-report-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
+.review-report-fixed {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
 }
 
-.review-report-secondary {
-  display: grid;
-  gap: 18px;
+.review-report-fixed .review-report-header {
+  flex: none;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.review-report-fixed .review-report-heading {
+  flex: 1;
   min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.review-report-fixed .review-report-meta {
+  flex-wrap: wrap;
+}
+
+.review-report-fixed .review-report-rationale {
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.review-report-fixed .review-report-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-agents-collapse {
+  flex: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.review-agents-collapse .ant-collapse-item {
+  border: 0;
+}
+
+.review-agents-collapse .ant-collapse-header {
+  padding: 8px 14px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.review-agents-collapse .ant-collapse-header b,
+.review-agents-collapse .ant-collapse-header {
+  color: var(--ink-2);
+}
+
+.review-report-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 1.15fr) minmax(360px, 1.5fr) minmax(280px, 1fr);
+  gap: 10px;
+}
+
+.review-col {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.review-col .ant-card-head {
+  flex: none;
+}
+
+.review-col .ant-card-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+
+.review-col-body--flush {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.review-col-body--flush .review-code-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.review-col-body--flush .review-code-editor-holder {
+  flex: 1;
+  min-height: 0;
+}
+
+.review-col-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.review-col-body::-webkit-scrollbar-thumb {
+  background: var(--border-2);
+  border-radius: 999px;
+}
+
+.review-col-body::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 /* ---------- 最终问题列表 ---------- */
@@ -339,57 +449,150 @@
   min-width: 0;
 }
 
-.review-file-sidebar {
-  display: grid;
-  gap: 6px;
-  max-height: 12rem;
-  margin-bottom: 14px;
-  padding-right: 2px;
-  overflow: auto;
+.review-file-tabs {
+  flex: none;
+  margin-bottom: 8px;
 }
 
-.review-file-sidebar button {
+.review-file-tabs .thin-hscroll-scroller {
+  align-items: stretch;
+}
+
+.review-file-tab {
   display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 2px;
-  width: 100%;
-  padding: 8px 10px;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: color-mix(in srgb, var(--panel) 80%, var(--code-bg));
+  color: var(--ink-2);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  transition: color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+
+.review-file-tab:hover {
+  color: var(--ink);
+}
+
+.review-file-tab.is-active {
+  background: var(--code-bg);
+  border-color: var(--brand);
+  color: var(--ink);
+}
+
+.review-file-tab.is-active code {
+  color: var(--ink);
+}
+
+.review-file-tab code {
+  font-family: var(--font-mono);
+}
+
+.review-file-tab-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(248, 113, 113, 0.14);
+  color: var(--red);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-file-tab.is-active .review-file-tab-badge {
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  color: var(--brand);
+}
+
+.review-file-tab-status {
+  color: var(--ink-2);
+  font-size: 9.5px;
+}
+
+/* ---------- 最终问题按文件分组 ---------- */
+
+.review-fgroup {
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--panel);
-  color: var(--ink);
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
-  transition:
-    border-color var(--motion-fast) ease,
-    background-color var(--motion-fast) ease;
+  overflow: hidden;
+  margin-bottom: 10px;
 }
 
-.review-file-sidebar button:hover {
-  border-color: var(--brand-border);
-  background: var(--hover-tint);
-}
-
-.review-file-sidebar button[aria-current="true"] {
+.review-fgroup.is-active {
   border-color: var(--brand);
-  background: var(--brand-soft);
 }
 
-.review-file-sidebar button:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+.review-fgroup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--panel-2, var(--panel));
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
 }
 
-.review-file-sidebar button code {
-  font-size: 12px;
+.review-fgroup-head:hover {
+  background: color-mix(in srgb, var(--brand) 8%, var(--panel));
 }
 
-.review-file-sidebar small {
+.review-fgroup.is-active .review-fgroup-head {
+  background: color-mix(in srgb, var(--brand) 12%, var(--panel));
+}
+
+.review-fgroup-arrow {
+  color: var(--brand);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.review-fgroup-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.review-fgroup-status {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: 10px;
+}
+
+.review-fgroup-count {
+  margin-left: auto;
+  flex: none;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-fgroup-body {
+  padding: 6px;
+  display: grid;
+  gap: 6px;
+}
+
+.review-fgroup-body .review-finding {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  margin: 0;
+}
+
+.review-fgroup-body .review-finding:last-child {
+  border-bottom: 1px solid var(--border);
 }
 
 /* changed-line 底纹：--yellow-bg + 左侧 2px --yellow 线（Monaco decoration） */
@@ -550,9 +753,22 @@
 
 /* ---------- 窄屏 ---------- */
 
-@media (max-width: 1050px) {
+@media (max-width: 1100px) {
+  .review-report-fixed {
+    height: auto;
+    overflow: visible;
+  }
+
+  .review-report-fixed .review-report-rationale {
+    white-space: normal;
+  }
+
   .review-report-columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-col .ant-card-body {
+    overflow: visible;
   }
 }
 

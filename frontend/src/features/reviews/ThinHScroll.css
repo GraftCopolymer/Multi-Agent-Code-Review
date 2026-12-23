@@ -1,0 +1,44 @@
+/* 自绘横向细滚动条容器（隐藏原生滚动条） */
+
+.thin-hscroll {
+  position: relative;
+  min-width: 0;
+}
+
+.thin-hscroll-scroller {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.thin-hscroll-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.thin-hscroll-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 60%, transparent);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.thin-hscroll.is-scrollable .thin-hscroll-track {
+  opacity: 1;
+}
+
+.thin-hscroll-thumb {
+  display: block;
+  width: 28px;
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-2) 60%, transparent);
+}

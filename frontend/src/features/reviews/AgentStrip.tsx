@@ -11,7 +11,6 @@ const labels: Record<string, string> = {
 export function AgentStrip({ result }: { result: ReviewResult }) {
   return (
     <section className="review-agent-strip" aria-label="Agent 覆盖状态">
-      <div className="review-section-heading">Agent 覆盖</div>
       {Object.keys(labels).map((agent) => {
         const attempted = result.coverage.attempted.includes(agent);
         const failure = result.coverage.failed.find(

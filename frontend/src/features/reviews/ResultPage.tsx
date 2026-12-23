@@ -1,7 +1,7 @@
 import "./ResultPage.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Drawer, Spin, Tag, Typography } from "antd";
-import { useState } from "react";
+import { Alert, Button, Card, Collapse, Drawer, Spin, Tag, Typography } from "antd";
+import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { apiGet, ApiError, apiText } from "../../api/client";
@@ -54,6 +54,9 @@ export function ResultPage() {
   const end = Number(searchParams.get("end"));
   const selectedLineEnd =
     Number.isSafeInteger(end) && end > 0 && selectedLine !== null ? Math.max(end, selectedLine) : null;
+  const collapsedGroups = (searchParams.get("collapsed") ?? "")
+    .split(",")
+    .filter(Boolean);
   const selectedSide = searchParams.get("side") === "old" ? "old" : "new";
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -64,12 +67,52 @@ export function ResultPage() {
     queryFn: () => apiGet<ReviewResult>(`/api/reviews/${id}/result`),
     retry: false,
   });
+
   const taskQuery = useQuery({
     queryKey: ["review-task", id],
     queryFn: () => apiGet<TaskDetailOut>(`/api/reviews/${id}`),
     retry: false,
   });
   const result = resultQuery.data;
+
+  const findingCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const finding of result?.final_findings ?? []) {
+      counts[finding.location.path] = (counts[finding.location.path] ?? 0) + 1;
+    }
+    return counts;
+  }, [result]);
+  const groupedFindings = useMemo(() => {
+    const groups: { path: string; findings: NonNullable<typeof result>['final_findings'] }[] = [];
+    for (const finding of result?.final_findings ?? []) {
+      const last = groups[groups.length - 1];
+      if (last && last.path === finding.location.path) last.findings.push(finding);
+      else groups.push({ path: finding.location.path, findings: [finding] });
+    }
+    return groups;
+  }, [result]);
+  const multiFile = (result?.file_snapshots.length ?? 0) > 1;
+  const statusLabels: Record<string, string> = {
+  added: "新增",
+  modified: "已变更",
+  deleted: "已删除",
+  removed: "已删除",
+  renamed: "已重命名",
+  copied: "已复制",
+};
+
+const statusLabelOf = (path: string) => {
+    const snapshot = result?.file_snapshots.find((item) => item.path === path);
+    return snapshot ? statusLabels[snapshot.status] ?? snapshot.status : null;
+  };
+  const agentsSummary = result
+    ? `Agent 覆盖 · ${result.coverage.succeeded.length}/${result.coverage.attempted.length} 已完成 · 原始意见 ${result.raw_findings.length} 条${
+        result.coverage.failed.length
+          ? ` · ${result.coverage.failed.length} 个失败维度`
+          : " · 无失败维度"
+      }`
+    : "Agent 覆盖";
+
   const diffOpen = searchParams.get("diff") === "1";
   const detailOpen = searchParams.get("detail") === "1";
 
@@ -102,6 +145,56 @@ export function ResultPage() {
       finding.location.start_line,
       finding.location.side,
       finding.location.end_line,
+    );
+  }
+  function findingArticle(finding: FinalFinding, index: number) {
+    const agents = sourceAgents(finding, sourceMap);
+    const decisions = finding.decision_ids.flatMap(
+      (id) => decisionMap.get(id) ?? [],
+    );
+    return (
+      <article
+        className="review-finding stagger"
+        key={finding.id}
+        style={{ ["--stagger-i"]: index } as CSSProperties}
+      >
+        <div className="review-finding-title">
+          <span
+            className={`review-severity review-severity-${finding.severity}`}
+          >
+            {severityLabels[finding.severity]}
+          </span>
+          <Button type="link" onClick={() => locateFinding(finding)}>
+            {finding.description}
+          </Button>
+        </div>
+        <Button
+          type="link"
+          className="review-location"
+          onClick={() => locateFinding(finding)}
+        >
+          {finding.location.path}:{finding.location.start_line}–
+          {finding.location.end_line}（
+          {finding.location.side === "old" ? "旧侧" : "新侧"}）
+        </Button>
+        <p>建议：{finding.suggestion}</p>
+        <div
+          className="review-source-chips review-finding-meta"
+          aria-label="来源 Agent"
+        >
+          来源 Agent：
+          {agents.length
+            ? agents.map((agent) => (
+                <Tag key={agent}>{agentLabels[agent] ?? agent}</Tag>
+              ))
+            : "未知"}
+        </div>
+        <div className="review-finding-meta">
+          仲裁依据：
+          {decisions.map((decision) => decision.rationale).join("；") ||
+            "无独立仲裁记录"}
+        </div>
+      </article>
     );
   }
   async function downloadReport() {
@@ -174,7 +267,7 @@ export function ResultPage() {
     result.arbitration.map((decision) => [decision.id, decision]),
   );
   return (
-    <main className="page review-report">
+    <main className="page review-report review-report-fixed">
       <header
         className="panel panel--hero panel--pad review-report-header stagger"
         style={{ ["--stagger-i"]: 0 } as CSSProperties}
@@ -234,70 +327,109 @@ export function ResultPage() {
         </div>
       </header>
 
-      <AgentStrip result={result} />
+      <Collapse
+        className="review-agents-collapse stagger"
+        style={{ ["--stagger-i"]: 1 } as CSSProperties}
+        items={[
+          {
+            key: "agents",
+            label: agentsSummary,
+            children: <AgentStrip result={result} />,
+          },
+        ]}
+      />
       <div
         className="review-report-columns stagger"
-        style={{ ["--stagger-i"]: 1 } as CSSProperties}
+        style={{ ["--stagger-i"]: 2 } as CSSProperties}
       >
-        <Card className="panel" title={`最终问题（${result.final_findings.length}）`}>
+        <Card
+          className="panel review-col"
+          title={`最终问题（${result.final_findings.length}）`}
+        >
+          <div className="review-col-body">
           {result.final_findings.length === 0 && (
             <Typography.Text type="secondary">
               未发现需要处理的问题。
             </Typography.Text>
           )}
-          {result.final_findings.map((finding, index) => {
-            const agents = sourceAgents(finding, sourceMap);
-            const decisions = finding.decision_ids.flatMap(
-              (id) => decisionMap.get(id) ?? [],
-            );
-            return (
-              <article
-                className="review-finding stagger"
-                key={finding.id}
-                style={{ ["--stagger-i"]: index } as CSSProperties}
-              >
-                <div className="review-finding-title">
-                  <span
-                    className={`review-severity review-severity-${finding.severity}`}
-                  >
-                    {severityLabels[finding.severity]}
-                  </span>
-                  <Button type="link" onClick={() => locateFinding(finding)}>
-                    {finding.description}
-                  </Button>
-                </div>
-                <Button
-                  type="link"
-                  className="review-location"
-                  onClick={() => locateFinding(finding)}
-                >
-                  {finding.location.path}:{finding.location.start_line}–
-                  {finding.location.end_line}（
-                  {finding.location.side === "old" ? "旧侧" : "新侧"}）
-                </Button>
-                <p>建议：{finding.suggestion}</p>
+          {!multiFile &&
+            result.final_findings.map((finding, index) =>
+              findingArticle(finding, index),
+            )}
+          {multiFile &&
+            groupedFindings.map((group) => {
+              const collapsed = collapsedGroups.includes(group.path);
+              const status = statusLabelOf(group.path);
+              return (
                 <div
-                  className="review-source-chips review-finding-meta"
-                  aria-label="来源 Agent"
+                  key={`group-${group.path}`}
+                  className={`review-fgroup${selectedFile === group.path ? " is-active" : ""}`}
                 >
-                  来源 Agent：
-                  {agents.length
-                    ? agents.map((agent) => (
-                        <Tag key={agent}>{agentLabels[agent] ?? agent}</Tag>
-                      ))
-                    : "未知"}
+                  <div
+                    className="review-fgroup-head"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      updateSearch({
+                        file: group.path,
+                        line: null,
+                        end: null,
+                        collapsed: null,
+                      })
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        updateSearch({
+                          file: group.path,
+                          line: null,
+                          end: null,
+                          collapsed: null,
+                        });
+                      }
+                    }}
+                  >
+                    <span
+                      className="review-fgroup-arrow"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={collapsed ? "展开该文件的意见" : "折叠该文件的意见"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        updateSearch({
+                          collapsed: collapsed
+                            ? collapsedGroups.filter((p) => p !== group.path).join(",") || null
+                            : [...collapsedGroups, group.path].join(","),
+                        });
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.stopPropagation();
+                          updateSearch({
+                            collapsed: collapsed
+                              ? collapsedGroups.filter((p) => p !== group.path).join(",") || null
+                              : [...collapsedGroups, group.path].join(","),
+                          });
+                        }
+                      }}
+                    >
+                      {collapsed ? "▶" : "▼"}
+                    </span>
+                    <code className="review-fgroup-path">{group.path}</code>
+                    {status && <span className="review-fgroup-status">{status}</span>}
+                    <span className="review-fgroup-count">{group.findings.length} 条</span>
+                  </div>
+                  {!collapsed && (
+                    <div className="review-fgroup-body">
+                      {group.findings.map((finding, index) => findingArticle(finding, index))}
+                    </div>
+                  )}
                 </div>
-                <div className="review-finding-meta">
-                  仲裁依据：
-                  {decisions.map((decision) => decision.rationale).join("；") ||
-                    "无独立仲裁记录"}
-                </div>
-              </article>
-            );
-          })}
+              );
+            })}
+          </div>
         </Card>
-        <div className="review-report-secondary">
-          <Card className="panel" title="代码定位">
+        <Card className="panel review-col" title="代码定位">
+          <div className="review-col-body review-col-body--flush">
             <CodePanel
               taskId={id}
               snapshots={snapshots}
@@ -305,12 +437,15 @@ export function ResultPage() {
               selectedLine={selectedLine}
               selectedLineEnd={selectedLineEnd}
               selectedSide={selectedSide}
+              findingCounts={findingCounts}
               onFileSelected={(path) =>
                 updateSearch({ file: path, line: null, side: null })
               }
             />
-          </Card>
-          <Card className="panel" title="来源与仲裁">
+          </div>
+        </Card>
+        <Card className="panel review-col" title="来源与仲裁">
+          <div className="review-col-body">
             <EvidenceRail
               result={result}
               expanded={(searchParams.get("evidence") ?? "")
@@ -323,8 +458,8 @@ export function ResultPage() {
                 locate(location.path, location.start_line, location.side)
               }
             />
-          </Card>
-        </div>
+          </div>
+        </Card>
       </div>
 
       <DiffDrawer

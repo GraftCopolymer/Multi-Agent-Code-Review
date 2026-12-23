@@ -1,13 +1,15 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodePanel } from "./CodePanel";
 import { ThemeContext } from "../../theme/context";
 
-const { apiGet, revealLineInCenter, deltaDecorations } = vi.hoisted(() => ({
+const { apiGet, revealLineInCenter, deltaDecorations, onFileSelected } = vi.hoisted(() => ({
   apiGet: vi.fn(),
   revealLineInCenter: vi.fn(),
   deltaDecorations: vi.fn(() => ["decoration-1"]),
+  onFileSelected: vi.fn(),
 }));
 vi.mock("../../api/client", () => ({ apiGet }));
 vi.mock("./monaco", () => ({}));
@@ -120,8 +122,8 @@ describe("CodePanel", () => {
       "data-lines",
       "on",
     );
-    expect(screen.getAllByText(/修改 1 行/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/已变更/).length).toBeGreaterThan(0);
+    // 单文件：不渲染页签条
+    expect(document.querySelector(".review-file-tabs")).toBeNull();
     await waitFor(() => expect(revealLineInCenter).toHaveBeenCalledWith(3));
     expect(deltaDecorations).toHaveBeenCalledWith(
       [],
@@ -158,6 +160,31 @@ describe("CodePanel", () => {
         ],
       ),
     );
+  });
+
+  it("renders file tabs with finding badges for multiple files", async () => {
+    const twoSnapshots = [
+      { path: "src/pay/refund.py", status: "modified", changed_lines: [41] },
+      { path: "src/pay/idempotency.py", status: "added", changed_lines: [18] },
+    ];
+    render(
+      <CodePanel
+        taskId="review-1"
+        snapshots={twoSnapshots}
+        selected="src/pay/refund.py"
+        findingCounts={{ "src/pay/refund.py": 1, "src/pay/idempotency.py": 2 }}
+        onFileSelected={onFileSelected}
+      />,
+      { wrapper },
+    );
+    await screen.findByTestId("code-editor");
+    const tabs = document.querySelector(".review-file-tabs");
+    expect(tabs).not.toBeNull();
+    expect(tabs?.querySelectorAll(".review-file-tab").length).toBe(2);
+    expect(tabs?.querySelectorAll(".review-file-tab-badge").length).toBe(2);
+    expect(tabs?.textContent).toContain("2");
+    await userEvent.click(within(tabs as HTMLElement).getAllByRole("listitem")[1]);
+    expect(onFileSelected).toHaveBeenCalledWith("src/pay/idempotency.py");
   });
 
   it("keys file requests by task and path and removes stale content during navigation", async () => {

@@ -251,8 +251,15 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("ResultPage", () => {
   it("shows coverage failure reasons, finding source agents, and arbitration rationale", async () => {
+    const user = userEvent.setup();
     renderResult();
 
+    // Agent 覆盖默认折叠：失败原因不可见
+    expect(
+      await screen.findByText(/Agent 覆盖 · 3\/4 已完成 · 原始意见 3 条 · 1 个失败维度/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/失败：模型超时/)).not.toBeInTheDocument();
+    await user.click(screen.getByText(/Agent 覆盖 · 3\/4 已完成/));
     expect(await screen.findByText(/失败：模型超时/)).toBeInTheDocument();
     const sources = screen.getAllByLabelText("来源 Agent")[0];
     expect(sources).toHaveTextContent("安全");
@@ -277,7 +284,11 @@ describe("ResultPage", () => {
           : task,
       ),
     );
+    const user = userEvent.setup();
     renderResult();
+    await user.click(
+      await screen.findByText(/Agent 覆盖 · 1\/2 已完成 · 原始意见 3 条 · 1 个失败维度/),
+    );
     expect(await screen.findAllByText("未启用")).toHaveLength(2);
     expect(screen.getByText("失败：模型超时")).toBeInTheDocument();
   });
@@ -388,6 +399,68 @@ describe("ResultPage", () => {
 
     expect(await screen.findByText(/已合并/)).toBeInTheDocument();
     expect(screen.getAllByText(/同一根因，合并为一条/)[0]).toBeInTheDocument();
+  });
+
+  it("locks the viewport into three columns with the coverage section collapsed", async () => {
+    renderResult();
+    expect(await screen.findByText(/最终问题（2）/)).toBeInTheDocument();
+    expect(screen.getByText("代码定位")).toBeInTheDocument();
+    expect(screen.getByText("来源与仲裁")).toBeInTheDocument();
+    const columns = document.querySelector(".review-report-columns");
+    expect(columns?.children.length).toBe(3);
+    expect(document.querySelector(".review-report-fixed")).not.toBeNull();
+    expect(document.querySelector(".review-agents-collapse")).not.toBeNull();
+  });
+
+  it("groups findings by file with counts and switches file via group header", async () => {
+    const user = userEvent.setup();
+    apiGet.mockImplementation((path: string) => {
+      if (path.endsWith("/result"))
+        return Promise.resolve({
+          ...result,
+          file_snapshots: [
+            { path: "src/pay/refund.py", status: "modified", changed_lines: [41] },
+            { path: "src/pay/idempotency.py", status: "added", changed_lines: [18] },
+          ],
+        });
+      if (path.endsWith("/files"))
+        return Promise.resolve({
+          path: "src/pay/idempotency.py",
+          content: "idem",
+          status: "added",
+          changed_lines: [18],
+        });
+      if (path === "/api/reviews/t-1")
+        return Promise.resolve({ ...task, task_id: "t-1" });
+      if (path.endsWith("/report.md")) return Promise.resolve("# 报告");
+      return Promise.resolve({});
+    });
+    renderResult();
+
+    expect(await screen.findByText(/最终问题（2）/)).toBeInTheDocument();
+    // 按文件分组：组头含路径、状态与意见数
+    expect(screen.getAllByText("src/pay/refund.py").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("src/pay/idempotency.py").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/1 条/).length).toBe(2);
+    // 页签渲染两文件并带徽标
+    expect(screen.getAllByText(/修改 1 行/).length).toBe(2);
+    // 点击组头 → 中栏切换文件
+    const groupPath = screen
+      .getAllByText("src/pay/idempotency.py")
+      .find((el) => el.className.includes("review-fgroup-path"));
+    expect(groupPath).toBeDefined();
+    await user.click(groupPath as HTMLElement);
+    expect(screen.getByTestId("location-search")).toHaveTextContent(
+      "file=src%2Fpay%2Fidempotency.py",
+    );
+  });
+
+  it("keeps a flat finding list and hides tabs for a single file", async () => {
+    renderResult();
+    expect(await screen.findByText(/最终问题（2）/)).toBeInTheDocument();
+    expect(document.querySelector(".review-file-tabs")).toBeNull();
+    expect(document.querySelector(".review-fgroup")).toBeNull();
+    expect(document.querySelectorAll(".review-finding").length).toBe(2);
   });
 
   it("handles 404 with fallback message", async () => {
