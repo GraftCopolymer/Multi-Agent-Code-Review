@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from code_review.api.app import create_app
 from code_review.core.env import Settings
 from code_review.persistence.tasks import Base
+from code_review.review.agents import AGENT_ORDER
 from code_review.review.engine import ReviewEngine
 from code_review.review.model import ModelRequest, ModelResult
 
@@ -188,3 +189,120 @@ async def test_sse_stream_stays_open_until_terminal_event(
     await asyncio.wait_for(asyncio.gather(consume(), feeder), timeout=10.0)
 
     assert events == ["created", "running", "failed"]
+
+
+class StreamingFindingsModel:
+    """四类 Agent 各产出一条 Medium 意见；模型调用期间先流出思考与输出行。"""
+
+    async def complete(self, request: ModelRequest, on_line: Any = None) -> ModelResult:
+        joined = "\n".join(message.content for message in request.messages)
+        if "ARBITRATION-MARKER" in joined:
+            return ModelResult(text="")
+        if on_line is not None:
+            await on_line("thinking", "先核对入口与权限路径")
+            await on_line("output", '{"findings": [')
+            await on_line("output", "]}")
+        payload = {
+            "findings": [
+                {
+                    "location": {
+                        "path": "input.txt",
+                        "side": "new",
+                        "start_line": 1,
+                        "end_line": 1,
+                    },
+                    "kind": "demo",
+                    "description": "finding",
+                    "severity": "medium",
+                    "suggestion": "fix",
+                    "confidence": 0.7,
+                    "trigger": "t",
+                    "impact": "i",
+                    "evidence": [],
+                }
+            ]
+        }
+        return ModelResult(
+            text=json.dumps(payload, ensure_ascii=False), input_tokens=2, output_tokens=1
+        )
+
+
+def _prompt_library(tmp_path: Any) -> Any:
+    from code_review.prompting.templates import PromptLibrary
+
+    (tmp_path / "review_common.md").write_text("COMMON", encoding="utf-8")
+    for role in AGENT_ORDER:
+        (tmp_path / f"{role.value}.md").write_text(f"ROLE:{role.value}", encoding="utf-8")
+    (tmp_path / "arbitration.md").write_text("ARBITRATION-MARKER", encoding="utf-8")
+    return PromptLibrary(tmp_path)
+
+
+async def test_sse_stream_replays_agent_process_events_from_real_worker(
+    tmp_path: Any, sessionmaker: Any
+) -> None:
+    """真实 worker 跑通评审后：过程行事件已持久化，SSE 重放含 {agent,round,text}，终态最后。"""
+
+    settings = Settings(
+        llm_api_key=SecretStr("test-secret-key"),
+        llm_base_url="https://models.test/v1",
+        llm_model_name="test-model",
+        low_severity_green_limit=3,
+    )
+    fastapi_app = create_app(
+        settings,
+        sessionmaker=sessionmaker,
+        mail=FakeMail(),
+        review_engine=ReviewEngine(StreamingFindingsModel(), prompts=_prompt_library(tmp_path)),
+    )
+    transport = httpx.ASGITransport(app=fastapi_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await _make_user(client, "stream@example.com")
+        submitted = await client.post(
+            "/api/quick-reviews", json={"snippet": "VALUE = 1\n"}, headers=headers
+        )
+        assert submitted.status_code == 200
+        task_id = submitted.json()["task_id"]
+        assert await cast(Any, fastapi_app.state.review_worker).run_once() is True
+
+        lines: list[str] = []
+
+        async def consume() -> None:
+            async with client.stream(
+                "GET", f"/api/reviews/{task_id}/events", headers=headers
+            ) as response:
+                async for line in response.aiter_lines():
+                    lines.append(line)
+
+        await asyncio.wait_for(consume(), timeout=10.0)
+
+        frames = _parse_frames(lines)
+        kinds = [frame["event"] for frame in frames]
+        assert "agent_thinking_line" in kinds
+        assert "agent_output_line" in kinds
+        assert "arbitration_started" in kinds
+
+        def payloads(event: str) -> list[dict[str, Any]]:
+            return [
+                json.loads(frame["data"])["payload"]
+                for frame in frames
+                if frame["event"] == event
+            ]
+
+        thinking = payloads("agent_thinking_line")
+        assert len(thinking) == len(list(AGENT_ORDER))
+        assert all(set(payload) == {"agent", "round", "text"} for payload in thinking)
+        assert all(payload["text"] == "先核对入口与权限路径" for payload in thinking)
+        output = payloads("agent_output_line")
+        assert len(output) == 2 * len(list(AGENT_ORDER))
+        assert payloads("arbitration_started") == [{}]
+        finished = payloads("agent_finished")
+        assert any(payload.get("agent") == "arbitration" for payload in finished)
+
+        # 过程事件全部在终态之前（终态关闭流）
+        terminal_seq = int(frames[-1]["id"])
+        assert frames[-1]["event"] in _TERMINAL
+        assert all(
+            int(frame["id"]) < terminal_seq
+            for frame in frames
+            if frame["event"].endswith("_line")
+        )
