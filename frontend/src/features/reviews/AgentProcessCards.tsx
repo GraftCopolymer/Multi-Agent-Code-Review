@@ -9,12 +9,16 @@ import {
 } from "./agentProcessLabels";
 import { deriveAgentProcess } from "./agentProcess";
 import type { AgentProcess } from "./agentProcess";
+import { extractFindings } from "./findingStream";
+import type { ParsedFinding } from "./findingStream";
 import type { TaskEvent } from "./useTaskEvents";
 import "./agentProcess.css";
 
 const REVIEW_AGENTS = ["security", "logic_boundary", "performance", "conformance"];
-/** 卡片尾部最多保留的输出行数（完整内容进对话框）。 */
+/** 卡片尾部最多保留的输出块数（完整内容进对话框）。 */
 const TAIL_LINES = 12;
+/** 卡片尾部最多渲染的意见行数（完整内容进对话框）。 */
+const TAIL_FINDINGS = 6;
 
 const IDLE_PROCESS: AgentProcess = {
   thinkingLines: [],
@@ -66,13 +70,103 @@ function OutputBlock({ lines }: { lines: string[] }) {
   }, [lines.length]);
   return (
     <div ref={ref} className="agent-process-output" aria-label="模型输出">
-      {lines.length === 0 ? <span className="agent-process-empty">等待模型输出…</span> : lines.join("\n")}
+      {lines.length === 0 ? <span className="agent-process-empty">等待模型输出…</span> : lines.join("")}
+    </div>
+  );
+}
+
+function severityTone(severity: string): string {
+  switch (severity) {
+    case "critical":
+    case "high":
+      return severity;
+    case "medium":
+      return "medium";
+    default:
+      return "low";
+  }
+}
+
+function locationText(finding: ParsedFinding): string {
+  const { path, start_line, end_line } = finding.location;
+  return start_line === end_line ? `${path}:${start_line}` : `${path}:${start_line}-${end_line}`;
+}
+
+/** 卡片尾部紧凑意见行：[严重程度] 路径:行 · 描述（超长省略）。 */
+function FindingTailRows({ findings, running }: { findings: ParsedFinding[]; running: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [findings.length, running]);
+  return (
+    <span ref={ref} className="finding-tail">
+      {findings.slice(-TAIL_FINDINGS).map((finding, index) => (
+        <span className="finding-row" key={index}>
+          <span className={`sev sev--${severityTone(finding.severity)}`}>
+            {finding.severity.toUpperCase()}
+          </span>
+          <span className="finding-loc">{locationText(finding)}</span>
+          <span className="finding-desc">{finding.description}</span>
+        </span>
+      ))}
+      {running && (
+        <span className="finding-generating">
+          正在生成意见… <span className="finding-caret" />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** 对话框完整意见卡：字段全展开。 */
+function FindingCard({ finding }: { finding: ParsedFinding }) {
+  return (
+    <div className="finding-card">
+      <div className="finding-head">
+        <span className={`sev sev--${severityTone(finding.severity)}`}>
+          {finding.severity.toUpperCase()}
+        </span>
+        {finding.kind && <code className="finding-kind">{finding.kind}</code>}
+        {finding.confidence !== undefined && (
+          <span className="finding-conf">
+            置信度 <b>{finding.confidence}</b>
+          </span>
+        )}
+      </div>
+      <code className="finding-path">{locationText(finding)}</code>
+      <div className="finding-desc">{finding.description}</div>
+      {finding.suggestion && (
+        <div className="finding-field">
+          <span className="k">建议</span>
+          <span className="v">{finding.suggestion}</span>
+        </div>
+      )}
+      {(finding.trigger || finding.impact) && (
+        <div className="finding-field">
+          {finding.trigger && <span className="k">触发</span>}
+          {finding.trigger && <span className="v dim">{finding.trigger}</span>}
+          {finding.impact && <span className="k">影响</span>}
+          {finding.impact && <span className="v dim">{finding.impact}</span>}
+        </div>
+      )}
+      {finding.evidence !== undefined && finding.evidence.length > 0 && (
+        <div className="finding-evidence">
+          {finding.evidence.map((item, index) => (
+            <span className="chip" key={index}>
+              {item.path}
+              {item.start_line !== undefined ? `:${item.start_line}` : ""}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 function AgentDialogBody({ proc }: { proc: AgentProcess }) {
   const hasThinking = proc.thinkingLines.length > 0;
+  const parsed = extractFindings(proc.outputLines);
   return (
     <div className="agent-process-body">
       {hasThinking && (
@@ -98,9 +192,33 @@ function AgentDialogBody({ proc }: { proc: AgentProcess }) {
       <section className="agent-process-section">
         <div className="agent-process-heading">
           <b>输出</b>
-          <span>逐行流式 · 原始文本</span>
+          <span>
+            {parsed.findings.length > 0 ? "逐条结构化 · 原始 JSON 折叠保留" : "逐块流式 · 原始文本"}
+          </span>
         </div>
-        <OutputBlock lines={proc.outputLines} />
+        {parsed.findings.length > 0 ? (
+          <>
+            <div className="finding-list">
+              {parsed.findings.map((finding, index) => (
+                <FindingCard finding={finding} key={index} />
+              ))}
+            </div>
+            <Collapse
+              ghost
+              items={[
+                {
+                  key: "raw",
+                  label: "查看原始输出（模型 JSON 原文）",
+                  children: (
+                    <div className="agent-process-raw">{proc.outputLines.join("")}</div>
+                  ),
+                },
+              ]}
+            />
+          </>
+        ) : (
+          <OutputBlock lines={proc.outputLines} />
+        )}
       </section>
       <section className="agent-process-section">
         <div className="agent-process-heading">
@@ -157,6 +275,7 @@ export function AgentProcessCards({
           const badge = badgeOf(agent, proc);
           const clickable = proc.status !== "idle";
           const tail = proc.outputLines.slice(-TAIL_LINES);
+          const parsed = extractFindings(proc.outputLines);
           return (
             <button
               key={agent}
@@ -172,14 +291,16 @@ export function AgentProcessCards({
               </span>
               <span className="agent-card-main">
                 <span className="agent-card-tail" aria-hidden>
-                  {tail.length === 0 ? (
+                  {parsed.findings.length > 0 ? (
+                    <FindingTailRows findings={parsed.findings} running={proc.status === "running"} />
+                  ) : tail.length === 0 ? (
                     <span className="agent-process-empty">
                       {agent === ARBITRATION_AGENT && proc.status === "idle"
                         ? "等待评审 Agent 全部完成后聚合意见——本任务未满足触发条件"
                         : "等待模型输出…"}
                     </span>
                   ) : (
-                    tail.join("\n")
+                    tail.join("")
                   )}
                 </span>
                 <span className="agent-card-chips">
