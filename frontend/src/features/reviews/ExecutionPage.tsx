@@ -4,14 +4,8 @@ import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiPost } from "../../api/client";
+import { AgentProcessCards } from "./AgentProcessCards";
 import { useTaskEvents } from "./useTaskEvents";
-
-const AGENT_LABELS: Record<string, string> = {
-  security: "安全",
-  logic_boundary: "逻辑与边界",
-  performance: "性能",
-  conformance: "规范符合度",
-};
 
 const STAGES = [
   { key: "created", label: "任务已创建" },
@@ -31,6 +25,8 @@ export function ExecutionPage() {
   const [cancelRequested, setCancelRequested] = useState(false);
   const [cancelError, setCancelError] = useState<string>();
   const version = events.findLast((event) => event.event === "target_version_changed");
+  const startedPayload = events.find((event) => event.event === "agents_started")?.payload.agents;
+  const enabledAgents = Array.isArray(startedPayload) ? startedPayload.map(String) : null;
   const cancelling = cancelRequested || events.some((event) => event.event === "cancelling");
   const terminal = events.find((event) => TERMINAL_EVENTS.includes(event.event));
   const failed = terminal?.event === "failed" || terminal?.event === "cancelled";
@@ -96,30 +92,11 @@ export function ExecutionPage() {
           <code>{String(version.payload.to)}</code>
         </div>
       )}
-      <div className="kpi-strip">
-        {Object.entries(AGENT_LABELS).map(([key, label], index) => {
-          const state = agentStatus[key];
-          const count = events.findLast((event) => event.event === "agent_finished" && event.payload.agent === key)?.payload.findings_count;
-          const text =
-            state === "completed"
-              ? typeof count === "number" ? `已完成 · ${count} 条意见` : "已完成"
-              : state === "failed"
-                ? "失败"
-                : "评审中";
-          const variant =
-            state === "completed" ? "kpi--green" : state === "failed" ? "kpi--amber" : "kpi--violet";
-          return (
-            <div
-              key={key}
-              className={`kpi ${variant} stagger review-exec-kpi`}
-              style={{ ["--stagger-i"]: index + 1 } as CSSProperties}
-            >
-              <div className="kpi-label">{label}</div>
-              <div className="kpi-value">{text}</div>
-            </div>
-          );
-        })}
-      </div>
+      <AgentProcessCards
+        events={events}
+        agentStatus={agentStatus}
+        enabledAgents={enabledAgents}
+      />
 
       {failed && (
         <Typography.Text type="danger">
