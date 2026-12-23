@@ -68,6 +68,7 @@ export function CodePanel({
   snapshots,
   selected,
   selectedLine,
+  selectedLineEnd,
   selectedSide = "new",
   onFileSelected,
 }: {
@@ -75,6 +76,7 @@ export function CodePanel({
   snapshots: FileSnapshotMeta[];
   selected: string | null;
   selectedLine?: number | null;
+  selectedLineEnd?: number | null;
   selectedSide?: "old" | "new";
   onFileSelected: (path: string) => void;
 }) {
@@ -82,6 +84,8 @@ export function CodePanel({
   const currentPath = selected ?? snapshots[0]?.path ?? null;
   const current = snapshots.find((item) => item.path === currentPath);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
+  const selectedDecorationRef = useRef<string[]>([]);
   const fileQuery = useQuery({
     queryKey: ["review-file", taskId, currentPath],
     queryFn: () =>
@@ -99,6 +103,24 @@ export function CodePanel({
       editorRef.current.focus();
     }
   }, [taskId, currentPath, selectedLine, fileQuery.data]);
+
+  // 选中意见的行区间装饰：覆盖范围内每一行，脉冲动画由 CSS 承担
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || !fileQuery.data) return;
+    if (!selectedLine) {
+      selectedDecorationRef.current = editor.deltaDecorations(selectedDecorationRef.current, []);
+      return;
+    }
+    const end = Math.max(selectedLineEnd ?? selectedLine, selectedLine);
+    selectedDecorationRef.current = editor.deltaDecorations(selectedDecorationRef.current, [
+      {
+        range: new monaco.Range(selectedLine, 1, end, 1),
+        options: { isWholeLine: true, className: "review-selected-line" },
+      },
+    ]);
+  }, [taskId, currentPath, selectedLine, selectedLineEnd, fileQuery.data]);
 
   if (snapshots.length === 0)
     return (
@@ -169,6 +191,7 @@ export function CodePanel({
                 theme={resolved === "dark" ? "vs-dark" : "light"}
                 onMount={(mounted, monaco) => {
                   editorRef.current = mounted;
+                  monacoRef.current = monaco;
                   mounted.deltaDecorations(
                     [],
                     [...new Set(current.changed_lines)].map((line) => ({

@@ -35,8 +35,10 @@ vi.mock("@monaco-editor/react", () => ({
       {
         Range: class {
           startLineNumber: number;
-          constructor(line: number) {
-            this.startLineNumber = line;
+          endLineNumber: number;
+          constructor(start: number, _col?: number, end?: number, _endCol?: number) {
+            this.startLineNumber = start;
+            this.endLineNumber = end ?? start;
           }
         },
       },
@@ -129,6 +131,32 @@ describe("CodePanel", () => {
           options: { isWholeLine: true, className: "review-changed-line" },
         }),
       ],
+    );
+  });
+
+  it("decorates every line of the selected range with the pulse class", async () => {
+    render(
+      <CodePanel
+        taskId="review-1"
+        snapshots={snapshots}
+        selected="src/main.py"
+        selectedLine={3}
+        selectedLineEnd={5}
+        onFileSelected={vi.fn()}
+      />,
+      { wrapper },
+    );
+    await screen.findByTestId("code-editor");
+    await waitFor(() =>
+      expect(deltaDecorations).toHaveBeenCalledWith(
+        expect.anything(),
+        [
+          expect.objectContaining({
+            range: expect.objectContaining({ startLineNumber: 3, endLineNumber: 5 }),
+            options: { isWholeLine: true, className: "review-selected-line" },
+          }),
+        ],
+      ),
     );
   });
 

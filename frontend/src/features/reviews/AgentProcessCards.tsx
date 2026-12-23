@@ -286,8 +286,14 @@ export function AgentProcessCards({
               aria-label={`${AGENT_LABELS[agent] ?? agent} 执行过程`}
               onClick={clickable ? () => setOpenAgent(agent) : undefined}
             >
-              <span className={`agent-card-badge agent-card-badge--${badge.tone}`}>
-                {badge.text}
+              <span className="agent-card-head">
+                <span className="agent-card-name">{agentDisplayName(agent)}</span>
+                <span className={`agent-card-badge agent-card-badge--${badge.tone}`}>
+                  {badge.text}
+                </span>
+                {proc.toolCalls.length > 0 && (
+                  <span className="agent-card-meta">{proc.toolCalls.length} 次工具调用</span>
+                )}
               </span>
               <span className="agent-card-main">
                 <span className="agent-card-tail" aria-hidden>

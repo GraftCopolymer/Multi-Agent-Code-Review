@@ -51,6 +51,9 @@ export function ResultPage() {
   const selectedFile = searchParams.get("file");
   const line = Number(searchParams.get("line"));
   const selectedLine = Number.isSafeInteger(line) && line > 0 ? line : null;
+  const end = Number(searchParams.get("end"));
+  const selectedLineEnd =
+    Number.isSafeInteger(end) && end > 0 && selectedLine !== null ? Math.max(end, selectedLine) : null;
   const selectedSide = searchParams.get("side") === "old" ? "old" : "new";
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -80,10 +83,16 @@ export function ResultPage() {
   function updateSearch(updates: Record<string, string | null>) {
     setSearchParams(updatedSearch(updates));
   }
-  function locate(path: string, line: number, side: "old" | "new" = "new") {
+  function locate(
+    path: string,
+    line: number,
+    side: "old" | "new" = "new",
+    end?: number,
+  ) {
     updateSearch({
       file: path,
       line: String(line),
+      end: end !== undefined && end > line ? String(end) : null,
       side: side === "new" ? null : side,
     });
   }
@@ -92,6 +101,7 @@ export function ResultPage() {
       finding.location.path,
       finding.location.start_line,
       finding.location.side,
+      finding.location.end_line,
     );
   }
   async function downloadReport() {
@@ -293,6 +303,7 @@ export function ResultPage() {
               snapshots={snapshots}
               selected={selectedFile}
               selectedLine={selectedLine}
+              selectedLineEnd={selectedLineEnd}
               selectedSide={selectedSide}
               onFileSelected={(path) =>
                 updateSearch({ file: path, line: null, side: null })

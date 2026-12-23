@@ -597,3 +597,29 @@
     display: none;
   }
 }
+
+/* ---------- 选中意见的行区间高亮：渐显渐隐脉冲（区间内每行） ---------- */
+
+.review-selected-line {
+  animation: review-selected-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes review-selected-pulse {
+  0%,
+  100% {
+    background: color-mix(in srgb, var(--brand) 6%, transparent);
+    box-shadow: inset 3px 0 0 0 color-mix(in srgb, var(--brand) 20%, transparent);
+  }
+  50% {
+    background: color-mix(in srgb, var(--brand) 32%, transparent);
+    box-shadow: inset 3px 0 0 0 var(--brand);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-selected-line {
+    animation: none;
+    background: color-mix(in srgb, var(--brand) 30%, transparent);
+    box-shadow: inset 3px 0 0 0 var(--brand);
+  }
+}

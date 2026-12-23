@@ -36,6 +36,10 @@ describe("AgentProcessCards", () => {
       <AgentProcessCards events={baseEvents()} agentStatus={{}} enabledAgents={null} />,
     );
     expect(screen.getByText("评审中 · R2")).toBeInTheDocument();
+    // 卡片显示 Agent 名称与工具元信息
+    expect(screen.getByText("安全 Agent")).toBeInTheDocument();
+    expect(screen.getByText("仲裁")).toBeInTheDocument();
+    expect(screen.getByText("1 次工具调用")).toBeInTheDocument();
     // 意见以结构化 Row 呈现（不再显示 JSON 原文）
     expect(screen.getAllByText("CRITICAL").length).toBe(1);
     expect(screen.getByText("src/app.py:3-4")).toBeInTheDocument();
