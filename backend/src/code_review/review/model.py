@@ -145,7 +145,7 @@ class OpenAIModelClient:
                 if delta.content:
                     text_parts.append(delta.content)
                     if on_line is not None:
-                        await _emit_lines("output", delta.content, output_buffer, on_line)
+                        await _emit_output_chunks(delta.content, output_buffer, on_line)
                 for call in delta.tool_calls or []:
                     acc = tool_acc.setdefault(call.index, {"id": "", "name": "", "arguments": ""})
                     if call.id:
@@ -205,6 +205,53 @@ async def _emit_lines(
             await on_line(kind, line)
     if remainder:
         buffer.append(remainder)
+
+
+_OUTPUT_SOFT_CAP = 240
+
+
+def _find_output_boundary(text: str) -> int | None:
+    """首个输出切分位置（边界字符之后）：换行或字符串外的结构收口（}/]）。"""
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if in_string:
+            if char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "\n" or char in "}]":
+            return index + 1
+    return None
+
+
+async def _emit_output_chunks(
+    delta: str, buffer: list[str], on_line: ModelLineCallback
+) -> None:
+    """输出发射：换行 / JSON 结构收口 / 240 字符兜底处切分；分块保留原字符，
+    前端按拼接顺序重组即可零损还原（意见对象在结构收口处逐个完整可见）。"""
+    buffer.append(delta)
+    while True:
+        joined = "".join(buffer)
+        if not joined:
+            return
+        boundary = _find_output_boundary(joined)
+        if boundary is None:
+            if len(joined) <= _OUTPUT_SOFT_CAP:
+                return
+            cut = _OUTPUT_SOFT_CAP
+        else:
+            cut = boundary
+        chunk = joined[:cut]
+        buffer.clear()
+        buffer.append(joined[cut:])
+        await on_line("output", chunk)
 
 
 async def _flush_buffer(

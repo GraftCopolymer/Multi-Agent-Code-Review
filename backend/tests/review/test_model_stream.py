@@ -89,18 +89,59 @@ def _client(completions: FakeCompletions) -> OpenAIModelClient:
     return OpenAIModelClient(raw)  # type: ignore[arg-type]
 
 
-async def test_output_lines_emitted_on_newlines_and_text_reassembled() -> None:
+async def test_output_chunks_split_at_newlines_and_reassembled() -> None:
     completions = FakeCompletions(
         [[_chunk(content="第一行\n第二"), _chunk(content="行\n第三行")]]
     )
-    lines: list[tuple[str, str]] = []
+    chunks: list[str] = []
 
     async def on_line(kind: str, text: str) -> None:
-        lines.append((kind, text))
+        chunks.append(text)
 
     result = await _client(completions).complete(_request(), on_line=on_line)
-    assert lines == [("output", "第一行"), ("output", "第二行"), ("output", "第三行")]
+    assert chunks == ["第一行\n", "第二行\n", "第三行"]
     assert result.text == "第一行\n第二行\n第三行"
+
+
+async def test_output_chunks_split_at_json_object_boundaries() -> None:
+    payload = '{"findings": [{"a": 1}, {"b": 2}]}\n注: 完'
+    completions = FakeCompletions([[_chunk(content=payload)]])
+    chunks: list[str] = []
+
+    async def on_line(kind: str, text: str) -> None:
+        chunks.append(text)
+
+    result = await _client(completions).complete(_request(), on_line=on_line)
+    assert chunks == ['{"findings": [{"a": 1}', ", {\"b\": 2}", "]", "}", "\n", "注: 完"]
+    assert result.text == payload
+
+
+async def test_output_boundaries_ignore_braces_inside_strings() -> None:
+    payload = '{"a": "brace } inside \\" still", "b": 2}'
+    completions = FakeCompletions([[_chunk(content=payload)]])
+    chunks: list[str] = []
+
+    async def on_line(kind: str, text: str) -> None:
+        chunks.append(text)
+
+    result = await _client(completions).complete(_request(), on_line=on_line)
+    assert chunks == [payload]
+    assert result.text == payload
+
+
+async def test_output_soft_cap_splits_long_boundaryless_text() -> None:
+    payload = "x" * 500
+    completions = FakeCompletions([[_chunk(content=payload)]])
+    chunks: list[str] = []
+
+    async def on_line(kind: str, text: str) -> None:
+        chunks.append(text)
+
+    model_result = await _client(completions).complete(_request(), on_line=on_line)
+    assert model_result.text == payload
+    assert "".join(chunks) == payload
+    assert all(len(chunk) <= 240 for chunk in chunks)
+    assert len(chunks) >= 3
 
 
 async def test_thinking_lines_stream_independently_of_output() -> None:
@@ -127,15 +168,16 @@ async def test_thinking_lines_stream_independently_of_output() -> None:
     assert result.text == "结论：存在越界"
 
 
-async def test_empty_lines_are_not_emitted() -> None:
+async def test_output_chunks_preserve_blank_lines_exactly() -> None:
     completions = FakeCompletions([[_chunk(content="a\n\nb\n")]])
-    lines: list[tuple[str, str]] = []
+    chunks: list[str] = []
 
     async def on_line(kind: str, text: str) -> None:
-        lines.append((kind, text))
+        chunks.append(text)
 
-    await _client(completions).complete(_request(), on_line=on_line)
-    assert lines == [("output", "a"), ("output", "b")]
+    result = await _client(completions).complete(_request(), on_line=on_line)
+    assert chunks == ["a\n", "\n", "b\n"]
+    assert result.text == "a\n\nb\n"
 
 
 async def test_no_callback_still_returns_result() -> None:
