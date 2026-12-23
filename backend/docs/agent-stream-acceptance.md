@@ -38,9 +38,18 @@
 - `backend/.env` 生成并写入 `REPO_CREDENTIAL_KEY`（Fernet，仓库凭证加密此前为空，仓库配置功能依赖）。
 - 观察到：`~/.gitconfig` 配置 `http(s).proxy=127.0.0.1:7897`（Clash），代理应用关闭时后端 `git fetch` 会连接失败。本次验收的后端进程以 `GIT_CONFIG_COUNT` 覆盖 github.com 直连启动；用户日常使用需保证代理开启或自行调整全局配置。
 
+## 结构化意见 Row（2026-12-23 追加，main `03ae53b`/`44b2645`）
+
+用户反馈：评审 Agent 最终 JSON 为紧凑单行，行粒度流式导致"长时间空白 + 一次性怼出 JSON"。定稿方案 C：
+
+- 后端：output 发射从"仅换行"放宽为**换行 / 字符串感知的 JSON 结构收口（`}`/`]`）/ 240 字符兜底**三重切分，分块保留原字符（零损重组）；thinking 仍按行；SSE 事件契约不变。
+- 前端：`findingStream.ts` 增量括号扫描（字符串/转义感知、散文前后缀容错、非法对象跳过），意见对象收口即渲染——**意见按模型生成顺序逐条出现**；卡片尾部紧凑 Row（[严重程度] 路径:行 · 描述 + 生成中游标），对话框完整意见卡（severity/kind/置信度/路径/描述/建议/触发/影响/证据 chip），原始 JSON 以折叠"查看原始输出"保留；非 JSON 输出回落原文展示。
+
+真实验证（快速评审片段：转账函数多缺陷）：16 个卡片 Row、严重度徽标 CRITICAL/HIGH/MEDIUM/LOW 正确；对话框 4 张意见卡（kind/置信度 0.98/建议/触发/影响/证据 chip）+ 思考折叠（60 行）+ 原文折叠；仲裁散文输出正确回落原文。测试：后端 288 passed（+3 分块用例）、前端 142 passed（+8 解析用例 + 组件用例更新）。
+
 ## 门禁
 
-- 后端 285 passed + ruff + mypy strict 全绿（新增模型流式 9 项、Agent 钩子 6 项、SSE wire 1 项）。
-- 前端 134 passed + eslint + tsc + build 全绿（新增派生逻辑 5 项、卡片/对话框组件 6 项、执行页历史模式 2 项）。
+- 后端 288 passed + ruff + mypy strict 全绿（新增模型流式 12 项、Agent 钩子 6 项、SSE wire 1 项）。
+- 前端 142 passed + eslint + tsc + build 全绿（新增派生逻辑 5 项、解析器 8 项、卡片/对话框组件 6 项、执行页历史模式 2 项）。
 - 补充修复（main `2619cae`）：`ArbitrationOutcome` 增 `tool_events` 并随 `ReviewResult.tool_events` 落库（规划内的顺带修复项，验收时补齐）；对话框对无 reasoning 调用隐藏思考块。
 - 热更新重跑语义（作废轮次行如实流出、`agent_finished` 仅验收后发出）由 `tests/review/test_hot_reload.py` 与 `tests/api/test_events_wire.py` 锁定，本轮未做真实 webhook 热更新现场抽查。
